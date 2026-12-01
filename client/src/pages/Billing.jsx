@@ -22,6 +22,23 @@ import { fmt, fmtDate } from '../utils';
 import { buildWhatsAppLink } from '../utils/whatsapp';
 
 const digitsOnly = (s) => String(s || '').replace(/\D/g, '');
+const DRAFT_KEY = 'medistock_billing_draft_v1';
+
+function readBillingDraft() {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+const PAYMENT_MODES = [
+  { id: 'cash', label: 'Cash' },
+  { id: 'upi', label: 'UPI / GPay' },
+  { id: 'card', label: 'Card' },
+];
 
 import MedicineLogo from '../components/MedicineLogo';
 import { useAuth } from '../auth';
@@ -35,9 +52,12 @@ export default function Billing() {
   const [medsLoading, setMedsLoading] = useState(() => !(getCachedData('/api/medicines')?.length > 0));
   const [selected, setSelected] = useState(null);
   const [qty, setQty] = useState(1);
-  const [cart, setCart] = useState([]);
-  const [customer, setCustomer] = useState('');
-  const [phone, setPhone] = useState('');
+  const [cart, setCart] = useState(() => readBillingDraft()?.cart || []);
+  const [customer, setCustomer] = useState(() => readBillingDraft()?.customer || '');
+  const [phone, setPhone] = useState(() => readBillingDraft()?.phone || '');
+  const [paymentMode, setPaymentMode] = useState(() => readBillingDraft()?.paymentMode || 'cash');
+  const [discountType, setDiscountType] = useState(() => readBillingDraft()?.discountType || 'pct');
+  const [discountVal, setDiscountVal] = useState(() => readBillingDraft()?.discountVal || '');
   const [udhaar, setUdhaar] = useState(false);
   const [udhaarAmt, setUdhaarAmt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -93,6 +113,30 @@ export default function Billing() {
     [medicines]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    try {
+      if (cart.length === 0 && !customer && !phone && !discountVal) {
+        localStorage.removeItem(DRAFT_KEY);
+      } else {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ cart, customer, phone, paymentMode, discountType, discountVal }));
+      }
+    } catch { /* ignore storage quota errors */ }
+  }, [cart, customer, phone, paymentMode, discountType, discountVal]);
+
+  const clearDraft = () => {
+    setCart([]);
+    setCustomer('');
+    setPhone('');
+    setPaymentMode('cash');
+    setDiscountVal('');
+    setUdhaar(false);
+    setUdhaarAmt('');
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+    }
+  };
+
   const quickAddMedicine = (med) => {
     if (!med || med.stock <= 0) return;
     const existing = cart.find((c) => c.id === med.id);
@@ -104,7 +148,7 @@ export default function Billing() {
     if (existing) {
       setCart(cart.map((c) => (c.id === med.id ? { ...c, qty: c.qty + 1 } : c)));
     } else {
-      setCart([...cart, { id: med.id, name: med.name, company: med.company, price: med.sell_price, gst_rate: med.gst_rate, stock: med.stock, qty: 1, logo_url: med.logo_url }]);
+      setCart([...cart, { id: med.id, name: med.name, company: med.company, shelf: med.shelf, price: med.sell_price, gst_rate: med.gst_rate, stock: med.stock, qty: 1, logo_url: med.logo_url }]);
     }
   };
 
@@ -113,8 +157,15 @@ export default function Billing() {
   const totals = useMemo(() => {
     const subtotal = cart.reduce((s, c) => s + c.qty * c.price, 0);
     const gst = gstOn ? cart.reduce((s, c) => s + (c.qty * c.price * c.gst_rate) / 100, 0) : 0;
-    return { subtotal, gst, total: subtotal + gst };
-  }, [cart, gstOn]);
+    const gross = subtotal + gst;
+    const rawNum = Math.max(0, Number(discountVal) || 0);
+    const discRaw = discountType === 'pct'
+      ? (gross * Math.min(100, rawNum)) / 100
+      : rawNum;
+    const discount = Math.min(gross, Math.round(discRaw * 100) / 100);
+    const total = Math.max(0, Math.round((gross - discount) * 100) / 100);
+    return { subtotal, gst, discount, total };
+  }, [cart, gstOn, discountType, discountVal]);
 
   // While udhaar is ticked, the pending amount tracks the bill total until
   // the counter staff edits it (part-payment: they type the lesser amount).
@@ -133,7 +184,7 @@ export default function Billing() {
     if (existing) {
       setCart(cart.map((c) => (c.id === selected.id ? { ...c, qty: c.qty + Number(qty) } : c)));
     } else {
-      setCart([...cart, { id: selected.id, name: selected.name, company: selected.company, price: selected.sell_price, gst_rate: selected.gst_rate, stock: selected.stock, qty: Number(qty), logo_url: selected.logo_url }]);
+      setCart([...cart, { id: selected.id, name: selected.name, company: selected.company, shelf: selected.shelf, price: selected.sell_price, gst_rate: selected.gst_rate, stock: selected.stock, qty: Number(qty), logo_url: selected.logo_url }]);
     }
     setSelected(null);
     setQty(1);
@@ -151,9 +202,16 @@ export default function Billing() {
     }
     setBusy(true);
     try {
+      const effectiveMode = udhaar && Number(udhaarAmt) >= totals.total - 0.01 ? 'credit' : paymentMode;
       const data = await api('/api/sales', {
         method: 'POST',
-        body: { customer_name: customer, customer_phone: phone, items: cart.map((c) => ({ medicine_id: c.id, quantity: c.qty })) },
+        body: {
+          customer_name: customer,
+          customer_phone: phone,
+          payment_mode: effectiveMode,
+          discount_amount: totals.discount,
+          items: cart.map((c) => ({ medicine_id: c.id, quantity: c.qty })),
+        },
       });
       // Bill is already saved — a failed khata entry must never lose the sale,
       // so it is reported as a warning instead of throwing.
@@ -175,14 +233,13 @@ export default function Billing() {
         }
       }
       setInvoice(data);
-      setCart([]);
-      setCustomer('');
-      setPhone('');
-      setUdhaar(false);
-      setUdhaarAmt('');
+      clearDraft();
       loadMedicines();
     } catch (e) {
-      setSnack({ severity: 'error', message: e.message });
+      const offlineMsg = (typeof navigator !== 'undefined' && !navigator.onLine) || String(e.message).includes('Failed to fetch')
+        ? 'Network offline — bill draft safely saved in browser. Retry when online.'
+        : e.message;
+      setSnack({ severity: 'error', message: offlineMsg });
     } finally {
       setBusy(false);
     }
@@ -216,6 +273,13 @@ export default function Billing() {
                 value={selected}
                 onChange={(e, v) => setSelected(v)}
                 getOptionLabel={(o) => `${o.name} — ${o.company}`}
+                filterOptions={(options, state) => {
+                  const s = state.inputValue.trim().toLowerCase();
+                  if (!s) return options.slice(0, 60);
+                  return options.filter((o) =>
+                    `${o.name || ''} ${o.company || ''} ${o.salt || ''} ${o.barcode || ''}`.toLowerCase().includes(s)
+                  );
+                }}
                 renderOption={(props, o) => {
                   const { key, ...rest } = props;
                   return (
@@ -223,16 +287,39 @@ export default function Billing() {
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexGrow: 1 }}>
                         <MedicineLogo src={o.logo_url} text={o.company || o.name} />
                         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                          <Typography sx={{ fontSize: 14 }}>{o.name} <Typography component="span" variant="caption" color="text.secondary">— {o.company}</Typography></Typography>
+                          <Typography sx={{ fontSize: 14 }}>
+                            {o.name} <Typography component="span" variant="caption" color="text.secondary">— {o.company}</Typography>
+                            {o.shelf ? <Chip label={`Shelf ${o.shelf}`} size="small" sx={{ ml: 0.75, height: 18, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#f0fdfa', color: 'primary.dark' }} /> : null}
+                          </Typography>
                           <Typography variant="caption" color={o.stock <= 0 ? 'error.main' : 'text.secondary'}>
-                            {fmt(o.sell_price)} · Stock: {o.stock} {o.stock <= 0 ? '(OUT OF STOCK)' : ''}
+                            {fmt(o.sell_price)} · Stock: {o.stock} {o.salt ? `· ${o.salt}` : ''} {o.stock <= 0 ? '(OUT OF STOCK)' : ''}
                           </Typography>
                         </Box>
                       </Box>
                     </li>
                   );
                 }}
-                renderInput={(params) => <TextField {...params} inputRef={searchInputRef} label="Search medicine (F2)" autoFocus size="small" />}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    inputRef={searchInputRef}
+                    label="Search medicine / salt / barcode (F2)"
+                    autoFocus
+                    size="small"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !selected) {
+                        const val = e.target.value?.trim();
+                        if (val) {
+                          const barHit = medicines.find((m) => m.barcode && m.barcode.toLowerCase() === val.toLowerCase());
+                          if (barHit) {
+                            e.preventDefault();
+                            quickAddMedicine(barHit);
+                          }
+                        }
+                      }
+                    }}
+                  />
+                )}
               />
             )}
             <TextField
@@ -379,7 +466,9 @@ export default function Billing() {
                           <MedicineLogo src={c.logo_url} text={c.company || c.name} />
                           <Box sx={{ minWidth: 0 }}>
                             <Typography sx={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.company} · stock {c.stock}</Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {c.company}{c.shelf ? ` · Shelf ${c.shelf}` : ''} · stock {c.stock}
+                            </Typography>
                           </Box>
                         </Box>
                       </TableCell>
@@ -407,17 +496,72 @@ export default function Billing() {
 
         {/* RIGHT: summary */}
         <Paper id="bill-summary-card" sx={{ p: { xs: 2, md: 3 }, width: { xs: '100%', md: 330 }, position: { xs: 'static', md: 'sticky' }, top: 90 }}>
-          <Typography variant="h6" sx={{ mb: 2 }}>Bill Summary</Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+            <Typography variant="h6">Bill Summary</Typography>
+            {cart.length > 0 && (
+              <Button size="small" color="inherit" onClick={clearDraft} sx={{ textTransform: 'none', color: 'text.secondary', minWidth: 0 }}>
+                Clear draft
+              </Button>
+            )}
+          </Box>
           <TextField label="Customer name (optional)" size="small" fullWidth value={customer} onChange={(e) => setCustomer(e.target.value)} sx={{ mb: 1.5 }} />
           <TextField label="WhatsApp number (optional)" size="small" fullWidth value={phone}
             onChange={(e) => setPhone(e.target.value.replace(/[^\d+ ]/g, ''))}
             placeholder="10-digit mobile — bill goes on WhatsApp"
-            helperText="Send the bill on WhatsApp after checkout" />
+            helperText="Send the bill on WhatsApp after checkout"
+            sx={{ mb: 1.5 }} />
+
+          {/* Payment Mode Selector */}
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, display: 'block', mb: 0.75 }}>
+            Payment Method
+          </Typography>
+          <Stack direction="row" spacing={0.75} sx={{ mb: 1.5 }}>
+            {PAYMENT_MODES.map((m) => {
+              const active = paymentMode === m.id && !(udhaar && Number(udhaarAmt) >= totals.total - 0.01);
+              return (
+                <Chip
+                  key={m.id}
+                  label={m.label}
+                  clickable
+                  size="small"
+                  color={active ? 'primary' : 'default'}
+                  variant={active ? 'filled' : 'outlined'}
+                  onClick={() => setPaymentMode(m.id)}
+                  sx={{ flex: 1, fontWeight: 700 }}
+                />
+              );
+            })}
+          </Stack>
+
+          {/* Bill Discount Input */}
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1.5 }}>
+            <TextField
+              size="small"
+              type="number"
+              label={discountType === 'pct' ? 'Discount (%)' : 'Discount (₹)'}
+              value={discountVal}
+              inputProps={{ min: 0, max: discountType === 'pct' ? 100 : undefined, step: '0.5' }}
+              onChange={(e) => setDiscountVal(e.target.value)}
+              fullWidth
+            />
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => {
+                setDiscountType((t) => (t === 'pct' ? 'flat' : 'pct'));
+                setDiscountVal('');
+              }}
+              sx={{ minWidth: 52, height: 40, fontWeight: 700 }}
+            >
+              {discountType === 'pct' ? '%' : '₹'}
+            </Button>
+          </Box>
+
           {can('khata') && (
             <FormControlLabel
               control={<Checkbox checked={udhaar} onChange={(e) => setUdhaar(e.target.checked)} size="small" />}
               label={<Typography variant="body2">Record on Credit (Khata)</Typography>}
-              sx={{ mb: udhaar ? 1.5 : 2.5, display: 'flex' }}
+              sx={{ mb: udhaar ? 1.5 : 2, display: 'flex' }}
             />
           )}
           {udhaar && (
@@ -427,7 +571,7 @@ export default function Billing() {
               inputProps={{ min: 1, step: '0.01', max: Math.ceil(totals.total) }}
               InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }}
               helperText="Full or partial credit — recorded to customer ledger"
-              sx={{ mb: 2.5 }}
+              sx={{ mb: 2 }}
             />
           )}
           <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
@@ -442,6 +586,12 @@ export default function Billing() {
             <Typography color="text.secondary">GST {gstOn ? '' : '(off)'}</Typography>
             <Typography>{fmt(totals.gst)}</Typography>
           </Box>
+          {totals.discount > 0 && (
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
+              <Typography color="success.main">Discount</Typography>
+              <Typography color="success.main" fontWeight={700}>− {fmt(totals.discount)}</Typography>
+            </Box>
+          )}
           <Divider sx={{ my: 1.5 }} />
           <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
             <Typography variant="h6">TOTAL</Typography>
@@ -534,6 +684,12 @@ export default function Billing() {
               <Typography variant="body2" color="text.secondary">Invoice</Typography>
               <Typography variant="h6" sx={{ fontWeight: 800 }}>{invoice.sale.invoice_number}</Typography>
               <Typography sx={{ mt: 1 }}>{invoice.items.length} item line(s) · {invoice.items.reduce((s, i) => s + i.quantity, 0)} units</Typography>
+              <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt: 1 }}>
+                <Chip size="small" label={`Paid via ${String(invoice.sale.payment_mode || 'cash').toUpperCase()}`} color="primary" variant="outlined" sx={{ fontWeight: 700 }} />
+                {Number(invoice.sale.discount_amount) > 0 && (
+                  <Chip size="small" label={`Discount: ${fmt(invoice.sale.discount_amount)}`} color="success" variant="outlined" sx={{ fontWeight: 700 }} />
+                )}
+              </Stack>
               <Typography variant="h4" color="success.main" sx={{ fontWeight: 800, my: 1.5 }}>{fmt(invoice.sale.total)}</Typography>
               <Typography variant="caption" color="text.secondary">
                 Stock has been automatically reduced (FEFO — soonest expiry first).<br />

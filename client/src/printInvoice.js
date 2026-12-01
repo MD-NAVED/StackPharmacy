@@ -56,7 +56,10 @@ export function printInvoice(settings, sale, items, opts = {}) {
     ${opts.reprint ? '<div class="copy">— DUPLICATE COPY —</div>' : ''}
     ${cancelled ? '<div class="stamp">CANCELLED</div>' : ''}
     <div class="meta"><div><b>Invoice:</b> ${esc(sale.invoice_number)}</div><div><b>Date:</b> ${esc(sale.created_at)}</div></div>
-    ${sale.customer_name ? `<div class="meta"><div><b>Customer:</b> ${esc(sale.customer_name)}</div></div>` : ''}
+    <div class="meta">
+      <div>${sale.customer_name ? `<b>Customer:</b> ${esc(sale.customer_name)}` : ''}</div>
+      <div><b>Pay:</b> ${esc(String(sale.payment_mode || 'cash').toUpperCase())}</div>
+    </div>
     <table>
       <thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -64,6 +67,7 @@ export function printInvoice(settings, sale, items, opts = {}) {
     <div class="totals">
       <div><span>Subtotal</span><span>₹${Number(sale.subtotal).toFixed(2)}</span></div>
       <div><span>GST</span><span>₹${Number(sale.gst_amount).toFixed(2)}</span></div>
+      ${Number(sale.discount_amount) > 0 ? `<div><span>Discount</span><span>− ₹${Number(sale.discount_amount).toFixed(2)}</span></div>` : ''}
       <div><span>Bill total</span><span>₹${Number(sale.total).toFixed(2)}</span></div>
       ${refunded > 0 ? `<div><span>Refunded</span><span>− ₹${refunded.toFixed(2)}</span></div>` : ''}
       <div class="grand"><span>${refunded > 0 || cancelled ? 'NET PAID' : 'TOTAL'}</span><span>₹${netTotal.toFixed(2)}</span></div>

@@ -389,6 +389,13 @@ function ensureSchema() {
       await pool.query('CREATE INDEX IF NOT EXISTS idx_batches_store_expiry ON batches(store_id, expiry_date ASC)');
       await pool.query('CREATE INDEX IF NOT EXISTS idx_customer_ledger_customer_created ON customer_ledger(customer_id, created_at DESC)');
       await pool.query('CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)');
+
+      // Counter POS upgrades: payment mode, bill discount, medicine salt composition & barcode
+      await pool.query("ALTER TABLE sales ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(20) NOT NULL DEFAULT 'cash'");
+      await pool.query('ALTER TABLE sales ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0');
+      await pool.query("ALTER TABLE medicines ADD COLUMN IF NOT EXISTS salt VARCHAR(255) NOT NULL DEFAULT ''");
+      await pool.query("ALTER TABLE medicines ADD COLUMN IF NOT EXISTS barcode VARCHAR(100) NOT NULL DEFAULT ''");
+      await pool.query('CREATE INDEX IF NOT EXISTS idx_medicines_store_barcode ON medicines(store_id, barcode)');
     })().catch((e) => { schemaReadyPromise = null; throw e; });
   }
   return schemaReadyPromise;
@@ -668,7 +675,7 @@ app.get('/api/medicines', requireAuth, async (req, res, next) => {
     const q = String(req.query.q || '').trim();
     const like = '%' + q + '%';
     const { rows } = await pool.query(
-      'SELECT m.id, m.name, m.company, m.type, m.shelf, m.buy_price::float8 AS buy_price, m.sell_price::float8 AS sell_price, m.gst_rate::float8 AS gst_rate, m.low_stock_threshold, m.logo_url, COALESCE(SUM(b.quantity), 0)::int AS stock, MIN(CASE WHEN b.quantity > 0 THEN b.expiry_date END) AS nearest_expiry FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $2 AND m.active = 1 AND (m.name ILIKE $1 OR m.company ILIKE $1) GROUP BY m.id ORDER BY m.name LIMIT 500',
+      'SELECT m.id, m.name, m.company, m.type, m.shelf, m.salt, m.barcode, m.buy_price::float8 AS buy_price, m.sell_price::float8 AS sell_price, m.gst_rate::float8 AS gst_rate, m.low_stock_threshold, m.logo_url, COALESCE(SUM(b.quantity), 0)::int AS stock, MIN(CASE WHEN b.quantity > 0 THEN b.expiry_date END) AS nearest_expiry FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $2 AND m.active = 1 AND (m.name ILIKE $1 OR m.company ILIKE $1 OR m.salt ILIKE $1 OR m.barcode ILIKE $1) GROUP BY m.id ORDER BY m.name LIMIT 500',
       [like, req.storeId]
     );
     res.json(rows);
@@ -760,12 +767,14 @@ app.delete('/api/medicines/:id', requireAuth, requireOwner, async (req, res, nex
 
 app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => {
   try {
-    const { name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url } = req.body || {};
+    const { name, company, type, shelf, salt, barcode, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url } = req.body || {};
     if (!name?.trim() || !company?.trim()) return bad(res, 400, 'Medicine name and company are required');
     if (Number(sell_price) <= 0) return bad(res, 400, 'Sell price must be greater than 0');
 
     const nm = String(name).trim();
     const co = String(company).trim();
+    const slt = String(salt || '').trim().slice(0, 255);
+    const bar = String(barcode || '').trim().slice(0, 100);
     const logo = String(logo_url || '').trim() || await resolveCompanyLogo(co);
 
     // A removed medicine keeps its row (sales history references it), so adding
@@ -780,17 +789,17 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
     }
     if (existing) {
       await pool.query(
-        'UPDATE medicines SET active = 1, type = $1, shelf = $2, buy_price = $3, sell_price = $4, gst_rate = $5, low_stock_threshold = $6, logo_url = $7 WHERE id = $8',
+        'UPDATE medicines SET active = 1, type = $1, shelf = $2, buy_price = $3, sell_price = $4, gst_rate = $5, low_stock_threshold = $6, logo_url = $7, salt = $8, barcode = $9 WHERE id = $10',
         [String(type || 'Tablet'), String(shelf || '').trim(), Number(buy_price) || 0, Number(sell_price) || 0,
-         Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, existing.id]
+         Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, existing.id]
       );
       return res.json({ id: existing.id, restored: true });
     }
 
     const r = await pool.query(
-      'INSERT INTO medicines (name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url, store_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id',
+      'INSERT INTO medicines (name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url, salt, barcode, store_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id',
       [nm, co, String(type || 'Tablet'), String(shelf || '').trim(),
-       Number(buy_price) || 0, Number(sell_price) || 0, Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, req.storeId]
+       Number(buy_price) || 0, Number(sell_price) || 0, Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, req.storeId]
     );
     res.json({ id: r.rows[0].id });
   } catch (e) {
@@ -849,12 +858,15 @@ app.put('/api/medicines/:id', requireAuth, requireOwner, async (req, res, next) 
     }
 
     await pool.query(
-      'UPDATE medicines SET name=$1, company=$2, type=$3, shelf=$4, buy_price=$5, sell_price=$6, gst_rate=$7, low_stock_threshold=$8, logo_url=$9 WHERE id=$10',
+      'UPDATE medicines SET name=$1, company=$2, type=$3, shelf=$4, buy_price=$5, sell_price=$6, gst_rate=$7, low_stock_threshold=$8, logo_url=$9, salt=$10, barcode=$11 WHERE id=$12',
       [
         newName, newCompany, String(b.type ?? m.type),
         String(b.shelf ?? m.shelf).trim(), Number(b.buy_price ?? m.buy_price) || 0,
         Number(b.sell_price ?? m.sell_price) || 0, Number(b.gst_rate ?? m.gst_rate) || 0,
-        Number(b.low_stock_threshold ?? m.low_stock_threshold) || 0, logo, m.id
+        Number(b.low_stock_threshold ?? m.low_stock_threshold) || 0, logo,
+        String(b.salt ?? m.salt ?? '').trim().slice(0, 255),
+        String(b.barcode ?? m.barcode ?? '').trim().slice(0, 100),
+        m.id
       ]
     );
     res.json({ ok: true });
@@ -1399,7 +1411,7 @@ app.put('/api/purchases/:id', requireAuth, requireOwner, async (req, res, next) 
 // ---------------------------------------------------------------------------
 app.post('/api/sales', requireAuth, billingLimiter, async (req, res, next) => {
   try {
-    const { items, customer_name, customer_phone } = req.body || {};
+    const { items, customer_name, customer_phone, payment_mode, discount_percent, discount_amount } = req.body || {};
     if (!Array.isArray(items) || !items.length) return bad(res, 400, 'Cart is empty');
     for (const it of items) {
       if (!Number.isInteger(Number(it.quantity)) || Number(it.quantity) <= 0)
@@ -1410,13 +1422,16 @@ app.post('/api/sales', requireAuth, billingLimiter, async (req, res, next) => {
     const gstEnabled = !!settings?.gst_enabled;
     const custName = String(customer_name || '').trim();
     const custPhone = String(customer_phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+    const allowedModes = ['cash', 'upi', 'card', 'credit'];
+    const rawMode = String(payment_mode || 'cash').toLowerCase();
+    const finalPaymentMode = allowedModes.includes(rawMode) ? rawMode : 'cash';
 
     const result = await transaction(async (client) => {
       const maxId = (await client.query('SELECT COALESCE(MAX(id), 0) AS m FROM sales')).rows[0].m + 1;
       const invNo = 'INV-' + new Date().toISOString().slice(0, 10).replaceAll('-', '') + '-' + String(maxId).padStart(4, '0') + '-' + crypto.randomInt(1000, 10000);
       const sr = await client.query(
-        'INSERT INTO sales (invoice_number, user_id, customer_name, customer_phone, subtotal, gst_amount, total, store_id) VALUES ($1, $2, $3, $4, 0, 0, 0, $5) RETURNING id',
-        [invNo, req.user.id, custName, custPhone, req.storeId]
+        'INSERT INTO sales (invoice_number, user_id, customer_name, customer_phone, payment_mode, discount_amount, subtotal, gst_amount, total, store_id) VALUES ($1, $2, $3, $4, $5, 0, 0, 0, 0, $6) RETURNING id',
+        [invNo, req.user.id, custName, custPhone, finalPaymentMode, req.storeId]
       );
       const saleId = sr.rows[0].id;
 
@@ -1454,16 +1469,24 @@ app.post('/api/sales', requireAuth, billingLimiter, async (req, res, next) => {
           err.status = 400; err.expose = true; throw err;
         }
       }
+      const grossTotal = subtotal + gstAmount;
+      const pct = Number(discount_percent) || 0;
+      const rawDisc = pct > 0
+        ? (grossTotal * Math.min(100, Math.max(0, pct))) / 100
+        : Math.max(0, Number(discount_amount) || 0);
+      const finalDiscount = Math.min(grossTotal, Math.round(rawDisc * 100) / 100);
+      const finalTotal = Math.max(0, Math.round((grossTotal - finalDiscount) * 100) / 100);
+
       await client.query(
-        'UPDATE sales SET subtotal = $1, gst_amount = $2, total = $3 WHERE id = $4',
-        [subtotal, gstAmount, subtotal + gstAmount, saleId]
+        'UPDATE sales SET subtotal = $1, gst_amount = $2, discount_amount = $3, total = $4 WHERE id = $5',
+        [subtotal, gstAmount, finalDiscount, finalTotal, saleId]
       );
-      return { saleId, invNo, subtotal, gstAmount, outItems };
+      return { saleId, invNo, subtotal, gstAmount, finalDiscount, finalTotal, outItems };
     });
     res.json({
       sale: { id: result.saleId, invoice_number: result.invNo, customer_name: custName,
-              customer_phone: custPhone,
-              subtotal: result.subtotal, gst_amount: result.gstAmount, total: result.subtotal + result.gstAmount,
+              customer_phone: custPhone, payment_mode: finalPaymentMode, discount_amount: result.finalDiscount,
+              subtotal: result.subtotal, gst_amount: result.gstAmount, total: result.finalTotal,
               created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), served_by: req.user.name,
               share_token: invoiceToken(result.saleId) },
       items: result.outItems,
@@ -1483,11 +1506,12 @@ app.get('/api/sales', requireAuth, async (req, res, next) => {
     const from = DATE_RE.test(qFrom) ? qFrom : '1970-01-01';
     const to = DATE_RE.test(qTo) ? qTo : '2999-12-31';
     const { rows } = await pool.query(
-      'SELECT s.id, s.invoice_number, s.customer_name, s.subtotal, s.gst_amount, s.total, s.created_at, s.status, s.cancelled_at, s.cancel_reason, u.name AS served_by, COUNT(si.id)::int AS item_count, COALESCE(SUM(si.quantity), 0)::int AS units, COALESCE(SUM(si.returned_qty), 0)::int AS returned_units FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ' + istDay('s.created_at') + ' BETWEEN $1 AND $2 GROUP BY s.id, u.name ORDER BY s.id DESC LIMIT 300',
+      'SELECT s.id, s.invoice_number, s.customer_name, COALESCE(s.payment_mode, \'cash\') AS payment_mode, COALESCE(s.discount_amount, 0)::float8 AS discount_amount, s.subtotal, s.gst_amount, s.total, s.created_at, s.status, s.cancelled_at, s.cancel_reason, u.name AS served_by, COUNT(si.id)::int AS item_count, COALESCE(SUM(si.quantity), 0)::int AS units, COALESCE(SUM(si.returned_qty), 0)::int AS returned_units FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ' + istDay('s.created_at') + ' BETWEEN $1 AND $2 GROUP BY s.id, u.name ORDER BY s.id DESC LIMIT 300',
       [from, to, req.storeId]
     );
     // NUMERIC comes back as strings — hand the client plain numbers.
     for (const r of rows) {
+      r.discount_amount = Number(r.discount_amount || 0);
       r.subtotal = Number(r.subtotal);
       r.gst_amount = Number(r.gst_amount);
       r.total = Number(r.total);
@@ -1500,7 +1524,7 @@ app.get('/api/sales', requireAuth, async (req, res, next) => {
 app.get('/api/sales/:id', requireAuth, async (req, res, next) => {
   try {
     const sale = (await pool.query(
-      'SELECT s.*, s.subtotal::float8 AS subtotal, s.gst_amount::float8 AS gst_amount, s.total::float8 AS total, u.name AS served_by FROM sales s JOIN users u ON u.id = s.user_id WHERE s.id = $1 AND s.store_id = $2',
+      'SELECT s.*, COALESCE(s.discount_amount, 0)::float8 AS discount_amount, s.subtotal::float8 AS subtotal, s.gst_amount::float8 AS gst_amount, s.total::float8 AS total, u.name AS served_by FROM sales s JOIN users u ON u.id = s.user_id WHERE s.id = $1 AND s.store_id = $2',
       [asId(req.params.id), req.storeId]
     )).rows[0];
     if (!sale) return bad(res, 404, 'Bill not found');
@@ -1648,7 +1672,7 @@ app.post('/api/sales/:id/return', requireAuth, async (req, res, next) => {
 app.get('/api/alerts', requireAuth, async (req, res, next) => {
   try {
     const low = (await pool.query(
-      'SELECT m.id, m.name, m.company, m.shelf, m.low_stock_threshold, COALESCE(SUM(b.quantity), 0)::int AS stock FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $1 AND m.active = 1 GROUP BY m.id HAVING COALESCE(SUM(b.quantity), 0) <= m.low_stock_threshold ORDER BY stock ASC',
+      'SELECT m.id, m.name, m.company, m.shelf, m.buy_price::float8 AS buy_price, m.low_stock_threshold, COALESCE(SUM(b.quantity), 0)::int AS stock FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $1 AND m.active = 1 GROUP BY m.id HAVING COALESCE(SUM(b.quantity), 0) <= m.low_stock_threshold ORDER BY stock ASC',
       [req.storeId]
     )).rows;
 
@@ -1765,7 +1789,7 @@ app.get('/api/public/invoice/:id', async (req, res, next) => {
     if (!id || !verifyInvoiceToken(id, t)) return bad(res, 404, 'Invoice not found');
 
     const sale = (await pool.query(
-      'SELECT id, invoice_number, customer_name, subtotal::float8 AS subtotal, gst_amount::float8 AS gst_amount, total::float8 AS total, status, created_at FROM sales WHERE id = $1',
+      'SELECT id, store_id, invoice_number, customer_name, COALESCE(payment_mode, \'cash\') AS payment_mode, COALESCE(discount_amount, 0)::float8 AS discount_amount, subtotal::float8 AS subtotal, gst_amount::float8 AS gst_amount, total::float8 AS total, status, created_at FROM sales WHERE id = $1',
       [id]
     )).rows[0];
     if (!sale || sale.status === 'cancelled') return bad(res, 404, 'Invoice not found');
@@ -1800,7 +1824,7 @@ app.get('/api/public/invoice/:id/pdf', publicPdfLimiter, async (req, res, next) 
     if (!id || !verifyInvoiceToken(id, t)) return bad(res, 404, 'Invoice not found');
 
     const sale = (await pool.query(
-      'SELECT id, invoice_number, customer_name, subtotal::float8 AS subtotal, gst_amount::float8 AS gst_amount, total::float8 AS total, status, created_at FROM sales WHERE id = $1',
+      'SELECT id, store_id, invoice_number, customer_name, COALESCE(payment_mode, \'cash\') AS payment_mode, COALESCE(discount_amount, 0)::float8 AS discount_amount, subtotal::float8 AS subtotal, gst_amount::float8 AS gst_amount, total::float8 AS total, status, created_at FROM sales WHERE id = $1',
       [id]
     )).rows[0];
     if (!sale || sale.status === 'cancelled') return bad(res, 404, 'Invoice not found');
@@ -1829,7 +1853,7 @@ app.get('/api/public/invoice/:id/pdf', publicPdfLimiter, async (req, res, next) 
 
     doc.moveDown(1.2).font('Helvetica').fontSize(10).fillColor('#000000');
     doc.font('Helvetica-Bold').text('Invoice: ' + sale.invoice_number, { continued: true })
-      .font('Helvetica').text('        Date: ' + new Date(sale.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }));
+      .font('Helvetica').text('        Date: ' + new Date(sale.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) + '        Pay: ' + String(sale.payment_mode || 'cash').toUpperCase());
     if (sale.customer_name) doc.text('Customer: ' + sale.customer_name);
     doc.moveDown(0.8);
 
@@ -1875,6 +1899,7 @@ app.get('/api/public/invoice/:id/pdf', publicPdfLimiter, async (req, res, next) 
     };
     totalRow('Subtotal', inr(sale.subtotal), false);
     if (sale.gst_amount > 0) totalRow('GST', inr(sale.gst_amount), false);
+    if (Number(sale.discount_amount) > 0) totalRow('Discount', '- ' + inr(sale.discount_amount), false);
     doc.moveTo(totalX, doc.y).lineTo(553, doc.y).lineWidth(1.5).strokeColor(GREEN).stroke();
     doc.y += 6;
     totalRow('TOTAL', inr(sale.total), true);
@@ -1984,20 +2009,43 @@ app.get('/api/whatsapp/summary', requireAuth, requireFeature('whatsapp_summary')
 // ---------------------------------------------------------------------------
 app.get('/api/reports/dashboard', requireAuth, async (req, res, next) => {
   try {
-    const today = (await pool.query(
+    const todayRaw = (await pool.query(
       `SELECT COUNT(DISTINCT s.id)::int AS bills, COALESCE(SUM((si.quantity - si.returned_qty) * si.unit_price * (1 + COALESCE(si.gst_rate,0)/100.0)), 0)::float8 AS revenue FROM sales s LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $1 AND ${istDay('s.created_at')} = ${IST_TODAY} AND s.status != 'cancelled'`,
       [req.storeId]
     )).rows[0];
+    const todayDisc = (await pool.query(
+      `SELECT COALESCE(SUM(discount_amount), 0)::float8 AS disc FROM sales WHERE store_id = $1 AND ${istDay('created_at')} = ${IST_TODAY} AND status NOT IN ('cancelled', 'returned')`,
+      [req.storeId]
+    )).rows[0].disc;
+    const today = {
+      bills: todayRaw.bills,
+      revenue: Math.max(0, todayRaw.revenue - todayDisc),
+    };
 
-    const todayProfit = (await pool.query(
+    const todayProfitRaw = (await pool.query(
       `SELECT COALESCE(SUM((si.unit_price - si.cost_price) * (si.quantity - si.returned_qty)), 0)::float8 AS profit FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE s.store_id = $1 AND ${istDay('s.created_at')} = ${IST_TODAY} AND s.status != 'cancelled'`,
       [req.storeId]
     )).rows[0].profit;
+    const todayProfit = todayProfitRaw - todayDisc;
 
-    const last7 = (await pool.query(
+    const todayPaymentSplit = (await pool.query(
+      `SELECT COALESCE(payment_mode, 'cash') AS payment_mode, COUNT(*)::int AS bills, COALESCE(SUM(total), 0)::float8 AS total FROM sales WHERE store_id = $1 AND ${istDay('created_at')} = ${IST_TODAY} AND status != 'cancelled' GROUP BY COALESCE(payment_mode, 'cash') ORDER BY total DESC`,
+      [req.storeId]
+    )).rows;
+
+    const last7Raw = (await pool.query(
       `SELECT ${istDay('s.created_at')} AS day, COALESCE(SUM((si.quantity - si.returned_qty) * si.unit_price * (1 + COALESCE(si.gst_rate,0)/100.0)), 0)::float8 AS revenue, COUNT(DISTINCT s.id)::int AS bills FROM sales s LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $1 AND ${istDay('s.created_at')} >= ${IST_TODAY} - 6 AND s.status != 'cancelled' GROUP BY day ORDER BY day`,
       [req.storeId]
     )).rows;
+    const last7DiscRows = (await pool.query(
+      `SELECT ${istDay('created_at')} AS day, COALESCE(SUM(discount_amount), 0)::float8 AS disc FROM sales WHERE store_id = $1 AND ${istDay('created_at')} >= ${IST_TODAY} - 6 AND status NOT IN ('cancelled', 'returned') GROUP BY day`,
+      [req.storeId]
+    )).rows;
+    const discByDay = Object.fromEntries(last7DiscRows.map((d) => [d.day, d.disc]));
+    const last7 = last7Raw.map((d) => ({
+      ...d,
+      revenue: Math.max(0, d.revenue - (discByDay[d.day] || 0)),
+    }));
 
     const alerts = (await pool.query(
       `SELECT (SELECT COUNT(*)::int FROM (SELECT m.id FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $1 AND m.active = 1 GROUP BY m.id HAVING COALESCE(SUM(b.quantity), 0) <= m.low_stock_threshold) t_low) AS low, (SELECT COUNT(*)::int FROM batches b JOIN medicines m ON m.id = b.medicine_id WHERE m.store_id = $1 AND b.quantity > 0 AND b.expiry_date <= ${IST_TODAY} + 90) AS expiring`,
@@ -2009,7 +2057,7 @@ app.get('/api/reports/dashboard', requireAuth, async (req, res, next) => {
       [req.storeId]
     )).rows;
 
-    res.json({ today, todayProfit, last7, alerts, topSellers });
+    res.json({ today, todayProfit, todayPaymentSplit, last7, alerts, topSellers });
   } catch (e) { next(e); }
 });
 
@@ -2025,6 +2073,8 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
 
     const [
       summaryRes,
+      discountRes,
+      paymentSplitRes,
       refundsRes,
       cancelledRes,
       writeoffsRes,
@@ -2033,6 +2083,14 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
     ] = await Promise.all([
       pool.query(
         `SELECT COUNT(DISTINCT s.id)::int AS bills, COALESCE(SUM((si.quantity - si.returned_qty) * si.unit_price * (1 + COALESCE(si.gst_rate,0)/100.0)), 0)::float8 AS revenue, COALESCE(SUM(si.quantity - si.returned_qty), 0)::int AS units, COALESCE(SUM((si.unit_price - si.cost_price) * (si.quantity - si.returned_qty)), 0)::float8 AS profit FROM sales s LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 AND s.status != 'cancelled'`,
+        [from, to, req.storeId]
+      ),
+      pool.query(
+        `SELECT COALESCE(SUM(discount_amount), 0)::float8 AS disc FROM sales WHERE store_id = $3 AND ${istDay('created_at')} BETWEEN $1 AND $2 AND status NOT IN ('cancelled', 'returned')`,
+        [from, to, req.storeId]
+      ),
+      pool.query(
+        `SELECT COALESCE(payment_mode, 'cash') AS payment_mode, COUNT(*)::int AS bills, COALESCE(SUM(total), 0)::float8 AS total FROM sales WHERE store_id = $3 AND ${istDay('created_at')} BETWEEN $1 AND $2 AND status != 'cancelled' GROUP BY COALESCE(payment_mode, 'cash') ORDER BY total DESC`,
         [from, to, req.storeId]
       ),
       pool.query(
@@ -2052,19 +2110,27 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
         [from, to, req.storeId]
       ),
       pool.query(
-        `SELECT s.id, s.invoice_number, s.total::float8 AS total, s.subtotal::float8 AS subtotal, s.gst_amount::float8 AS gst_amount, s.created_at, s.status, u.name AS served_by, COUNT(si.id)::int AS item_count, COALESCE(SUM(si.returned_qty),0)::int AS returned_units FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 GROUP BY s.id, u.name ORDER BY s.id DESC LIMIT 100`,
+        `SELECT s.id, s.invoice_number, s.customer_name, COALESCE(s.payment_mode, 'cash') AS payment_mode, COALESCE(s.discount_amount, 0)::float8 AS discount_amount, s.total::float8 AS total, s.subtotal::float8 AS subtotal, s.gst_amount::float8 AS gst_amount, s.created_at, s.status, u.name AS served_by, COUNT(si.id)::int AS item_count, COALESCE(SUM(si.returned_qty),0)::int AS returned_units FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 GROUP BY s.id, u.name ORDER BY s.id DESC LIMIT 500`,
         [from, to, req.storeId]
       ),
     ]);
 
-    const summary = summaryRes.rows[0];
+    const discTotal = discountRes.rows[0].disc || 0;
+    const rawSummary = summaryRes.rows[0];
+    const summary = {
+      ...rawSummary,
+      revenue: Math.max(0, rawSummary.revenue - discTotal),
+      profit: rawSummary.profit - discTotal,
+      discount: discTotal,
+    };
+    const paymentSplit = paymentSplitRes.rows;
     const refunds = refundsRes.rows[0];
     const cancelled = cancelledRes.rows[0];
     const writeoffs = writeoffsRes.rows[0];
     const bestSellers = bestSellersRes.rows;
     const sales = salesRes.rows;
 
-    res.json({ from, to, summary, refunds, cancelled, writeoffs, bestSellers, sales });
+    res.json({ from, to, summary, paymentSplit, refunds, cancelled, writeoffs, bestSellers, sales });
   } catch (e) { next(e); }
 });
 

@@ -67,11 +67,14 @@ export default function InvoiceView() {
           <Typography variant="subtitle2" sx={{ mt: 1, fontWeight: 700 }}>TAX INVOICE</Typography>
         </Box>
 
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1.5, gap: 1 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, gap: 1 }}>
           <Typography variant="body2"><b>Invoice:</b> {sale.invoice_number}</Typography>
           <Typography variant="body2"><b>Date:</b> {fmtDate(sale.created_at)}</Typography>
         </Box>
-        {sale.customer_name && <Typography variant="body2" sx={{ mb: 2 }}><b>Customer:</b> {sale.customer_name}</Typography>}
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2, gap: 1 }}>
+          <Typography variant="body2">{sale.customer_name ? <><b>Customer:</b> {sale.customer_name}</> : ''}</Typography>
+          <Typography variant="body2"><b>Pay:</b> {String(sale.payment_mode || 'cash').toUpperCase()}</Typography>
+        </Box>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 12 }}>
           <thead>
@@ -102,6 +105,9 @@ export default function InvoiceView() {
           {Object.entries(gstRows).map(([rate, amt]) => (
             <Row key={rate} label={`GST @ ${rate}%`} value={fmt(amt)} />
           ))}
+          {Number(sale.discount_amount) > 0 && (
+            <Row label="Discount" value={'− ' + fmt(sale.discount_amount)} />
+          )}
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1, pt: 1, borderTop: '2px solid #0b695c' }}>
             <Typography sx={{ fontWeight: 800, fontSize: 18, color: '#0b695c' }}>TOTAL</Typography>
             <Typography sx={{ fontWeight: 800, fontSize: 18, color: '#0b695c' }}>{fmt(sale.total)}</Typography>

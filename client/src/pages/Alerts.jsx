@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Box, Typography, Paper, Tabs, Tab, Chip, Skeleton, Button, Alert,
+  Dialog, DialogTitle, DialogContent, DialogActions, Snackbar, Stack,
 } from '@mui/material';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import { api, getCachedData } from '../api';
 import { fmt, fmtDate, fmtQty } from '../utils';
 
@@ -18,10 +21,49 @@ function ExpiryChip({ days_left }) {
 export default function Alerts() {
   const [data, setData] = useState(() => getCachedData('/api/alerts'));
   const [tab, setTab] = useState(0);
+  const [writeoffTarget, setWriteoffTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [snack, setSnack] = useState(null);
+
+  const loadAlerts = () => api('/api/alerts').then(setData).catch(() => {});
 
   useEffect(() => {
-    api('/api/alerts').then(setData).catch(() => {});
+    loadAlerts();
   }, []);
+
+  const shareShortlist = () => {
+    if (!data?.low?.length) return;
+    const lines = data.low.map(
+      (l, i) => `${i + 1}. ${l.name} (${l.company || 'Generic'}) — Stock: ${fmtQty(l.stock)}`
+    );
+    const msg = `Distributor Reorder Shortlist (${data.low.length} items):\n\n${lines.join('\n')}`;
+    window.open('https://api.whatsapp.com/send?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+  };
+
+  const confirmWriteoff = async () => {
+    if (!writeoffTarget || busy) return;
+    setBusy(true);
+    try {
+      const res = await api(`/api/batches/${writeoffTarget.id}/writeoff`, {
+        method: 'POST',
+        body: {
+          quantity: writeoffTarget.quantity,
+          reason: writeoffTarget.days_left < 0 ? 'expired' : 'other',
+          note: 'Cleared via Alerts Expiry Watch',
+        },
+      });
+      setSnack({
+        severity: 'success',
+        message: `Written off ${fmtQty(res.removed)} units (${writeoffTarget.name} · loss ${fmt(res.cost_value)})`,
+      });
+      setWriteoffTarget(null);
+      await loadAlerts();
+    } catch (e) {
+      setSnack({ severity: 'error', message: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (!data) {
     return (
@@ -62,9 +104,21 @@ export default function Alerts() {
             <Alert severity="success">All medicines are above their low-stock levels. Great job! ✅</Alert>
           ) : (
             <>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                These medicines have reached their alert level — order them from your supplier.
-              </Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1.5} sx={{ mb: 2 }}>
+                <Typography variant="body2" color="text.secondary">
+                  These medicines have reached their alert level — order them from your supplier.
+                </Typography>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="success"
+                  startIcon={<WhatsAppIcon />}
+                  onClick={shareShortlist}
+                  sx={{ textTransform: 'none', fontWeight: 700, bgcolor: '#25D366', '&:hover': { bgcolor: '#1eb85a' } }}
+                >
+                  Send Reorder Shortlist
+                </Button>
+              </Stack>
               {data.low.map((l) => (
                 <Box key={l.id} sx={{ display: 'flex', alignItems: 'center', gap: 2, py: 1.5, borderBottom: '1px solid #f0f0f0', flexWrap: 'wrap' }}>
                   <Box sx={{ flexGrow: 1, minWidth: 200 }}>
@@ -77,7 +131,14 @@ export default function Alerts() {
                     sx={l.stock > 0 ? { animation: 'amberBadgePulse 2.5s infinite ease-in-out' } : {}}
                   />
                   <Typography variant="caption" color="text.secondary">alert at ≤ {l.low_stock_threshold}</Typography>
-                  <Button size="small" variant="outlined" startIcon={<ShoppingCartIcon />} component={Link} to="/purchases">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<ShoppingCartIcon />}
+                    component={Link}
+                    to="/purchases"
+                    state={{ open: true, prefillMedicineId: l.id, buyPrice: l.buy_price ? String(l.buy_price) : '' }}
+                  >
                     Restock
                   </Button>
                 </Box>
@@ -94,7 +155,7 @@ export default function Alerts() {
           ) : (
             <>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Batches expiring within 90 days — sell these first (FEFO billing already does this automatically).
+                Batches expiring within 90 days — sell these first (FEFO billing already does this automatically) or write off expired stock.
               </Typography>
               {data.expiring.map((e) => (
                 <Box key={e.id} sx={{ display: 'flex', alignItems: 'center', gap: 2, py: 1.5, borderBottom: '1px solid #f0f0f0', flexWrap: 'wrap' }}>
@@ -107,12 +168,50 @@ export default function Alerts() {
                   <Typography variant="body2">Expires <b>{fmtDate(e.expiry_date)}</b></Typography>
                   <Typography variant="body2" color="text.secondary">{fmtQty(e.quantity)} units</Typography>
                   <ExpiryChip days_left={e.days_left} />
+                  {e.days_left <= 30 && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="error"
+                      startIcon={<DeleteSweepIcon />}
+                      onClick={() => setWriteoffTarget(e)}
+                    >
+                      Write Off
+                    </Button>
+                  )}
                 </Box>
               ))}
             </>
           )}
         </Paper>
       )}
+
+      <Dialog open={!!writeoffTarget} onClose={() => !busy && setWriteoffTarget(null)} maxWidth="xs" fullWidth>
+        {writeoffTarget && (
+          <>
+            <DialogTitle>Write off dead / expired batch?</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2" sx={{ mb: 1.5 }}>
+                Remove <b>{fmtQty(writeoffTarget.quantity)} units</b> of <b>{writeoffTarget.name}</b> (Batch{' '}
+                <b>{writeoffTarget.batch_number}</b>, Exp {fmtDate(writeoffTarget.expiry_date)}) from sellable stock?
+              </Typography>
+              <Alert severity="warning">
+                Stock will drop to 0 for this batch and cost loss will be logged under Expired Stock in Reports.
+              </Alert>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setWriteoffTarget(null)} disabled={busy}>Cancel</Button>
+              <Button variant="contained" color="error" onClick={confirmWriteoff} disabled={busy}>
+                {busy ? 'Writing off…' : 'Confirm Write Off'}
+              </Button>
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
+
+      <Snackbar open={!!snack} autoHideDuration={4500} onClose={() => setSnack(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        {snack && <Alert severity={snack.severity} onClose={() => setSnack(null)} sx={{ width: '100%' }}>{snack.message}</Alert>}
+      </Snackbar>
     </Box>
   );
 }

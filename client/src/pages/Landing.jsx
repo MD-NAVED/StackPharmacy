@@ -509,10 +509,10 @@ export default function Landing() {
                       size="small"
                       variant="contained"
                       component={RouterLink}
-                      to="/login"
+                      to="/signup"
                       sx={{ bgcolor: '#0D9488', textTransform: 'none', fontWeight: 700, borderRadius: '8px', boxShadow: 'none' }}
                     >
-                      Start Free Trial
+                      {HERO_COPY.primaryCtaText}
                     </Button>
                   )}
                 </Box>

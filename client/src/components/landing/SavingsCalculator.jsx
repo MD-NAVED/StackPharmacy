@@ -14,6 +14,7 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
+import { PRICING_COPY } from '../../pages/landingCopy';
 
 const FAQ_ITEMS = [
   {
@@ -29,8 +30,8 @@ const FAQ_ITEMS = [
     a: 'Every purchase batch keeps its expiry date. At billing time, StackPharmacy surfaces earliest-expiring stock first and flags items 60 days before expiry.',
   },
   {
-    q: 'What happens after the 14-day free trial?',
-    a: 'No card or UPI mandate is required to start. After 14 days, you only pay Rs 499/month if your store decides to continue — zero hidden per-bill fees.',
+    q: 'What happens after the free first month?',
+    a: `${PRICING_COPY.firstMonth}. No card or UPI mandate required to start — ${PRICING_COPY.monthlyRate.toLowerCase()} if your store decides to continue. ${PRICING_COPY.guarantee}`,
   },
 ];
 

@@ -12,7 +12,7 @@ import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import BrandMark, { BrandWordmark } from '../components/BrandMark';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { BRAND_NAME } from '../config/branding';
+import { BRAND_NAME, SUPPORT_WHATSAPP_LINK } from '../config/branding';
 
 export default function Login() {
   const { login } = useAuth();
@@ -20,6 +20,7 @@ export default function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const expired = new URLSearchParams(window.location.search).get('expired') === '1';
@@ -94,8 +95,29 @@ export default function Login() {
             </Button>
           </form>
 
-          <Box sx={{ mt: 3, textAlign: 'center' }}>
-            <Typography variant="body2" color="text.secondary">
+          <Box sx={{ mt: 2.5, textAlign: 'center' }}>
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => setShowHelp((v) => !v)}
+              sx={{ textTransform: 'none', color: 'text.secondary', fontWeight: 600, mb: showHelp ? 1 : 0 }}
+            >
+              {showHelp ? 'Hide password help' : 'Forgot password?'}
+            </Button>
+
+            {showHelp && (
+              <Alert severity="info" sx={{ textAlign: 'left', mb: 2, borderRadius: '10px' }}>
+                <strong>Staff accounts:</strong> Ask your store owner to reset your password inside <b>Settings → Users</b>.
+                <br />
+                <strong>Store owners:</strong>{' '}
+                <a href={SUPPORT_WHATSAPP_LINK} target="_blank" rel="noopener noreferrer" style={{ color: '#00695c', fontWeight: 700 }}>
+                  Message WhatsApp Support
+                </a>{' '}
+                for verified account recovery.
+              </Alert>
+            )}
+
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
               New pharmacy? Register your own store —{' '}
             </Typography>
             <Button component="a" href="/signup" variant="text" size="small">

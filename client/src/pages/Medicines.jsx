@@ -18,7 +18,7 @@ import MedicineLogo from '../components/MedicineLogo';
 import { fmt, MEDICINE_TYPES, GST_RATES } from '../utils';
 
 const EMPTY_FORM = {
-  name: '', company: '', type: 'Tablet', shelf: '',
+  name: '', company: '', type: 'Tablet', shelf: '', salt: '', barcode: '',
   buy_price: '', sell_price: '', gst_rate: 12, low_stock_threshold: 10,
 };
 
@@ -36,7 +36,7 @@ function MedicineCard({ row, isOwner, onEdit, onBatches, onDelete }) {
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography sx={{ fontWeight: 700, fontSize: 15, lineHeight: 1.3 }}>{row.name}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {row.company} · {row.type}{row.shelf ? ' · Shelf ' + row.shelf : ''}
+            {row.company} · {row.type}{row.shelf ? ' · Shelf ' + row.shelf : ''}{row.salt ? ' · ' + row.salt : ''}
           </Typography>
         </Box>
         {isOwner && (
@@ -124,6 +124,7 @@ export default function Medicines() {
     setEditing(row);
     setForm({
       name: row.name, company: row.company, type: row.type, shelf: row.shelf,
+      salt: row.salt || '', barcode: row.barcode || '',
       buy_price: row.buy_price, sell_price: row.sell_price,
       gst_rate: row.gst_rate, low_stock_threshold: row.low_stock_threshold,
     });
@@ -207,7 +208,9 @@ export default function Medicines() {
           <MedicineLogo src={p.row.logo_url} text={p.row.company || p.row.name} />
           <Box sx={{ minWidth: 0 }}>
             <Typography sx={{ fontSize: 14, fontWeight: 600, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.value}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.row.company}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {p.row.company}{p.row.salt ? ' · ' + p.row.salt : ''}
+            </Typography>
           </Box>
         </Box>
       ),
@@ -262,10 +265,10 @@ export default function Medicines() {
           Medicines {loading && rows.length === 0 ? '(…)' : `(${rows.length})`}
         </Typography>
         <TextField
-          size="small" placeholder="Search name or company…"
+          size="small" placeholder="Search name, company, salt or barcode…"
           value={q} onChange={(e) => setQ(e.target.value)}
           InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon /></InputAdornment>) }}
-          sx={{ width: { xs: '100%', sm: 300 }, order: { xs: 3, sm: 0 } }}
+          sx={{ width: { xs: '100%', sm: 320 }, order: { xs: 3, sm: 0 } }}
         />
         {isOwner && (
           <Button variant="contained" startIcon={<AddIcon />} onClick={openAdd} sx={{ whiteSpace: 'nowrap' }}>
@@ -327,6 +330,8 @@ export default function Medicines() {
               {GST_RATES.map((r) => <MenuItem key={r} value={r}>{r}%</MenuItem>)}
             </TextField>
             <TextField label="Low Stock Alert At" type="number" inputProps={{ min: 0 }} value={form.low_stock_threshold} onChange={(e) => setForm({ ...form, low_stock_threshold: e.target.value })} />
+            <TextField label="Composition / Salt (optional)" placeholder="e.g. Paracetamol 650mg" value={form.salt} onChange={(e) => setForm({ ...form, salt: e.target.value })} />
+            <TextField label="Barcode (optional USB scan)" placeholder="Scan or type barcode" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
           </Box>
           <Alert severity="info" sx={{ mt: 2 }}>
             Stock is added via <b>Purchases</b> (stock in) and reduced automatically by <b>Billing</b> (stock out).

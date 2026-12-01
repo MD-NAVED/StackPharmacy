@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, TextField, Button, Grid, Avatar, Divider, Skeleton,
-  Chip, Snackbar, Alert, useMediaQuery, CircularProgress,
+  Chip, Snackbar, Alert, useMediaQuery, CircularProgress, Stack,
 } from '@mui/material';
 import IndianRupeeIcon from '@mui/icons-material/CurrencyRupee';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import InventoryIcon from '@mui/icons-material/Inventory2';
 import SearchIcon from '@mui/icons-material/Search';
+import DownloadIcon from '@mui/icons-material/Download';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import LockIcon from '@mui/icons-material/Lock';
 import { api, getCachedData } from '../api';
@@ -67,6 +68,44 @@ export default function Reports() {
   useEffect(load, [applied]);
   useEffect(() => { api('/api/settings').then(setSettings).catch(() => {}); }, []);
 
+  const exportCsv = () => {
+    if (!data?.sales?.length) return;
+    const csvCell = (val) => {
+      const s = String(val ?? '').replace(/"/g, '""');
+      return `"${s}"`;
+    };
+    const headers = ['Invoice No', 'Date', 'Customer', 'Payment Mode', 'Served By', 'Items', 'Subtotal', 'GST', 'Discount', 'Total', 'Status'];
+    const lines = [
+      headers.map(csvCell).join(','),
+      ...data.sales.map((s) =>
+        [
+          s.invoice_number,
+          s.created_at,
+          s.customer_name || 'Walk-in',
+          String(s.payment_mode || 'cash').toUpperCase(),
+          s.served_by,
+          s.item_count,
+          Number(s.subtotal || 0).toFixed(2),
+          Number(s.gst_amount || 0).toFixed(2),
+          Number(s.discount_amount || 0).toFixed(2),
+          Number(s.total || 0).toFixed(2),
+          s.status || 'completed',
+        ]
+          .map(csvCell)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `StackPharmacy_Sales_${applied.from}_to_${applied.to}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const { user } = useAuth();
   const navigate = useNavigate();
   // Full reports are a Pro feature — the dashboard keeps its basic numbers for
@@ -98,6 +137,15 @@ export default function Reports() {
           InputLabelProps={{ shrink: true }} sx={{ width: { xs: '47%', sm: 180 } }} />
         <Button variant="contained" startIcon={<SearchIcon />} onClick={() => setApplied({ from, to })} disabled={!from || !to}>
           Apply
+        </Button>
+        <Box sx={{ flexGrow: 1 }} />
+        <Button
+          variant="outlined"
+          startIcon={<DownloadIcon />}
+          onClick={exportCsv}
+          disabled={!data?.sales?.length}
+        >
+          Export CSV
         </Button>
       </Paper>
 
@@ -189,7 +237,28 @@ export default function Reports() {
                     (loss {fmt(data.writeoffs?.loss || 0)})</Typography>
                 </Typography>
               </Box>
+              {Number(data.summary?.discount) > 0 && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Discounts given</Typography>
+                  <Typography sx={{ fontWeight: 700, color: 'success.dark' }}>
+                    {fmt(data.summary.discount)}
+                  </Typography>
+                </Box>
+              )}
             </Box>
+            {Array.isArray(data.paymentSplit) && data.paymentSplit.length > 0 && (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mt: 2, pt: 1.5, borderTop: '1px solid #f0f0f0' }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>Payment Split:</Typography>
+                {data.paymentSplit.map((pm) => (
+                  <Chip
+                    key={pm.payment_mode}
+                    size="small"
+                    label={`${String(pm.payment_mode).toUpperCase()}: ${fmt(pm.total)} (${pm.bills} bills)`}
+                    sx={{ bgcolor: '#f8fafc', border: '1px solid #cbd5e1', fontWeight: 700, fontSize: '0.74rem' }}
+                  />
+                ))}
+              </Stack>
+            )}
           </Paper>
 
           {(data.summary?.bills === 0 && (data.cancelled?.count || 0) === 0 && (data.writeoffs?.count || 0) === 0) ? (
@@ -250,6 +319,7 @@ export default function Reports() {
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                           <Typography sx={{ fontSize: 14, fontWeight: 600 }}>{s.invoice_number}</Typography>
                           {statusChip(s.status, s.returned_units)}
+                          <Chip size="small" label={String(s.payment_mode || 'cash').toUpperCase()} sx={{ height: 20, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#f1f5f9' }} />
                         </Box>
                         <Typography variant="caption" color="text.secondary">
                           {fmtDateTime(s.created_at)} · {s.item_count} items · by {s.served_by}

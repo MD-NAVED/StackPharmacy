@@ -111,6 +111,7 @@ export default function BillDetailDialog({ saleId, settings, onClose, onChanged 
             <Typography variant="caption" color="text.secondary">
               {fmtDateTime(sale.created_at)} · by {sale.served_by}
               {sale.customer_name ? ` · ${sale.customer_name}` : ''}
+              {' · '}{String(sale.payment_mode || 'cash').toUpperCase()}
             </Typography>
           )}
         </Box>
@@ -256,6 +257,9 @@ export default function BillDetailDialog({ saleId, settings, onClose, onChanged 
             <Box sx={{ maxWidth: 320, ml: 'auto' }}>
               <Row label="Subtotal" value={fmt(sale.subtotal)} />
               <Row label="GST" value={fmt(sale.gst_amount)} />
+              {Number(sale.discount_amount) > 0 && (
+                <Row label="Discount" value={'− ' + fmt(sale.discount_amount)} color="success.main" />
+              )}
               <Row label="Bill total" value={fmt(sale.total)} />
               {data.refunded > 0 && <Row label="Refunded" value={'− ' + fmt(data.refunded)} color="error.main" />}
               <Divider sx={{ my: 1 }} />

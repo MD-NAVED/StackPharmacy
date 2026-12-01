@@ -167,7 +167,7 @@ export default function Dashboard() {
       </Box>
 
       {/* Quick Actions Launcher Strip */}
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 3 }}>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
         <Button
           variant="contained"
           size="small"
@@ -206,6 +206,23 @@ export default function Dashboard() {
           Alerts ({fmtQty(totalAlertCount)})
         </Button>
       </Stack>
+
+      {/* Today's Cash / UPI / Card Split Summary */}
+      {Array.isArray(dash.todayPaymentSplit) && dash.todayPaymentSplit.length > 0 && (
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mb: 2.5 }}>
+          <Typography variant="caption" color="text.secondary" fontWeight={700}>
+            Today's Collection:
+          </Typography>
+          {dash.todayPaymentSplit.map((pm) => (
+            <Chip
+              key={pm.payment_mode}
+              size="small"
+              label={`${String(pm.payment_mode).toUpperCase()}: ${fmt(pm.total)} (${pm.bills})`}
+              sx={{ bgcolor: '#ffffff', border: '1px solid #cbd5e1', fontWeight: 700, fontSize: '0.74rem' }}
+            />
+          ))}
+        </Stack>
+      )}
 
       <Grid container spacing={3} sx={{ mb: 3 }}>
         <Grid item xs={12} sm={6} md={3}>
