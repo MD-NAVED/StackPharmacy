@@ -1,4 +1,4 @@
-import { Box, Chip, IconButton, TextField, Typography } from '@mui/material';
+import { Box, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 
 // Shared date-range filter for history lists: one-tap quick ranges plus
@@ -18,31 +18,82 @@ export default function DateRangeFilter({ value, onChange, title }) {
   const set = (patch) => onChange({ ...value, ...patch });
 
   return (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
-      {title && <Typography variant="body2" color="text.secondary">{title}</Typography>}
-      {chips.map((c) => (
-        <Chip
-          key={c.label} size="small" label={c.label}
-          color={value.from === c.from && value.to === c.to ? 'primary' : 'outlined'}
-          onClick={() => onChange({ from: c.from, to: c.to })}
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: { xs: 'column', md: 'row' },
+        alignItems: { xs: 'stretch', md: 'center' },
+        justifyContent: 'space-between',
+        gap: 1.5,
+      }}
+    >
+      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+        {title && (
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, mr: 0.25 }}>
+            {title}
+          </Typography>
+        )}
+        {chips.map((c) => {
+          const isSelected = value.from === c.from && value.to === c.to;
+          return (
+            <Chip
+              key={c.label}
+              size="small"
+              clickable
+              label={c.label}
+              color={isSelected ? 'primary' : 'default'}
+              variant={isSelected ? 'filled' : 'outlined'}
+              onClick={() => onChange({ from: c.from, to: c.to })}
+              sx={{
+                fontWeight: 600,
+                bgcolor: isSelected ? undefined : '#ffffff',
+                borderColor: isSelected ? undefined : '#cbd5e1',
+              }}
+            />
+          );
+        })}
+      </Stack>
+
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: {
+            xs: active ? '1fr 1fr auto' : '1fr 1fr',
+            md: active ? '150px 150px auto' : '150px 150px',
+          },
+          gap: 1,
+          alignItems: 'center',
+        }}
+      >
+        <TextField
+          size="small"
+          type="date"
+          label="From"
+          value={value.from}
+          InputLabelProps={{ shrink: true }}
+          onChange={(e) => set({ from: e.target.value })}
+          sx={{ bgcolor: 'background.paper', minWidth: 0 }}
         />
-      ))}
-      <TextField
-        size="small" type="date" label="From" value={value.from}
-        InputLabelProps={{ shrink: true }} onChange={(e) => set({ from: e.target.value })}
-        sx={{ width: { xs: 130, sm: 150 }, bgcolor: 'background.paper', borderRadius: 1 }}
-      />
-      <TextField
-        size="small" type="date" label="To" value={value.to}
-        InputLabelProps={{ shrink: true }} onChange={(e) => set({ to: e.target.value })}
-        sx={{ width: { xs: 130, sm: 150 }, bgcolor: 'background.paper', borderRadius: 1 }}
-      />
-      {active && (
-        <IconButton size="small" aria-label="Clear date filter" title="Clear date filter"
-          onClick={() => onChange({ from: '', to: '' })}>
-          <CloseIcon fontSize="small" />
-        </IconButton>
-      )}
+        <TextField
+          size="small"
+          type="date"
+          label="To"
+          value={value.to}
+          InputLabelProps={{ shrink: true }}
+          onChange={(e) => set({ to: e.target.value })}
+          sx={{ bgcolor: 'background.paper', minWidth: 0 }}
+        />
+        {active && (
+          <IconButton
+            size="small"
+            aria-label="Clear date filter"
+            title="Clear date filter"
+            onClick={() => onChange({ from: '', to: '' })}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        )}
+      </Box>
     </Box>
   );
 }

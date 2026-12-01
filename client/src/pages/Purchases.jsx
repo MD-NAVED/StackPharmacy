@@ -513,95 +513,162 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: { xs: 1.5, md: 2 } }}>
-        <Typography variant="h5" sx={{ flexGrow: 1, fontSize: { xs: 20, md: 24 } }}>Purchases — Stock In</Typography>
-        
-        {/* 1. Camera Input (direct capture) */}
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          style={{ display: 'none' }}
-          onChange={handleScanInvoice}
-        />
+      {/* Hidden file inputs */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        style={{ display: 'none' }}
+        onChange={handleScanInvoice}
+      />
+      <input
+        ref={fileUploadRef}
+        type="file"
+        accept="image/*,.pdf,application/pdf"
+        style={{ display: 'none' }}
+        onChange={handleScanInvoice}
+      />
 
-        {/* 2. Gallery / PDF Upload Input (native file/gallery picker, no capture) */}
-        <input
-          ref={fileUploadRef}
-          type="file"
-          accept="image/*,.pdf,application/pdf"
-          style={{ display: 'none' }}
-          onChange={handleScanInvoice}
-        />
+      {/* Clean Unified Page Header */}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: { xs: 'flex-start', md: 'center' },
+          justifyContent: 'space-between',
+          flexDirection: { xs: 'column', md: 'row' },
+          gap: 1.5,
+          mb: 2.5,
+        }}
+      >
+        <Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <Typography variant="h5" sx={{ fontSize: { xs: 20, md: 24 } }}>
+              Purchases — Stock In
+            </Typography>
+            <Tooltip title="How AI Bill Scanner works">
+              <IconButton size="small" onClick={() => setInfoOpen(true)} sx={{ color: 'text.secondary' }}>
+                <InfoOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Box>
+          <Typography variant="body2" color="text.secondary">
+            Scan a supplier invoice photo/PDF or log batch stock manually.
+          </Typography>
+        </Box>
 
         <Box
           sx={{
-            display: 'inline-flex',
-            alignItems: 'center',
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr 1fr', sm: 'auto auto auto' },
             gap: 1,
-            flexWrap: 'wrap',
+            width: { xs: '100%', md: 'auto' },
             borderRadius: '12px',
             p: scanPrompt ? 0.75 : 0,
-            bgcolor: scanPrompt ? 'rgba(123, 31, 162, 0.06)' : 'transparent',
-            border: scanPrompt ? '1.5px solid rgba(123, 31, 162, 0.35)' : 'none',
+            bgcolor: scanPrompt ? '#f0fdfa' : 'transparent',
+            border: scanPrompt ? '1.5px solid #5eead4' : 'none',
             transition: 'all 0.2s ease',
           }}
         >
           <Button
             variant="contained"
-            color="secondary"
             startIcon={<PhotoCameraIcon />}
             onClick={() => cameraInputRef.current?.click()}
             disabled={scanBusy}
-            sx={{ whiteSpace: 'nowrap', bgcolor: '#7b1fa2', '&:hover': { bgcolor: '#6a1b9a' } }}
+            sx={{ whiteSpace: 'nowrap', textTransform: 'none', fontWeight: 700 }}
           >
-            {scanBusy ? 'Scanning…' : '📷 Camera se Scan'}
+            {scanBusy ? 'Scanning…' : 'Scan Bill'}
           </Button>
 
           <Button
             variant="outlined"
-            color="secondary"
             startIcon={<UploadFileIcon />}
             onClick={() => fileUploadRef.current?.click()}
             disabled={scanBusy}
-            sx={{
-              whiteSpace: 'nowrap',
-              borderColor: '#7b1fa2',
-              color: '#7b1fa2',
-              '&:hover': { borderColor: '#4a148c', bgcolor: 'rgba(123,31,162,0.04)' },
-            }}
+            sx={{ whiteSpace: 'nowrap', textTransform: 'none', fontWeight: 700, bgcolor: '#ffffff' }}
           >
-            📁 Gallery / PDF se Upload
+            Upload PDF / Photo
           </Button>
 
-          <Tooltip title="AI Scanner (Beta) guide & tips">
-            <IconButton size="small" onClick={() => setInfoOpen(true)} sx={{ color: '#7b1fa2' }}>
-              <InfoOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<AddIcon />}
+            onClick={openDialog}
+            sx={{
+              gridColumn: { xs: '1 / -1', sm: 'auto' },
+              whiteSpace: 'nowrap',
+              textTransform: 'none',
+              fontWeight: 700,
+              bgcolor: '#ffffff',
+              borderColor: '#cbd5e1',
+              color: 'text.primary',
+              '&:hover': { bgcolor: '#f8fafc', borderColor: '#94a3b8' },
+            }}
+          >
+            Manual Entry
+          </Button>
         </Box>
-
-        <Button variant="contained" startIcon={<AddIcon />} onClick={openDialog} sx={{ whiteSpace: 'nowrap' }}>
-          {isMobile ? 'Manual Entry' : 'Manual Purchase Entry'}
-        </Button>
       </Box>
 
       {scanPrompt && (
-        <Alert severity="success" onClose={() => setScanPrompt(false)} sx={{ mb: 1.5, borderRadius: '10px', fontWeight: 600 }}>
-          Quick Bill Scan Ready — tap Camera se Scan or Gallery / PDF se Upload above to auto-fill supplier items.
+        <Alert
+          severity="success"
+          icon={<DocumentScannerIcon />}
+          onClose={() => setScanPrompt(false)}
+          sx={{ mb: 2, borderRadius: '10px', fontWeight: 600 }}
+        >
+          Scanner Ready — choose <b>Scan Bill</b> or <b>Upload PDF / Photo</b> above to extract items automatically.
         </Alert>
       )}
 
-      <Alert severity="info" icon={<DocumentScannerIcon />} sx={{ mb: 2 }}>
-        📷 <b>AI Invoice Scanner (Beta) Enabled</b>: Camera photo, Gallery image, ya PDF e-invoice upload karke medicines, batches & rates automatically extract karein.
-      </Alert>
+      {/* Clean Filter Toolbar */}
+      <Paper sx={{ p: { xs: 1.5, sm: 2 }, mb: 2.5, borderRadius: '12px' }}>
+        <DateRangeFilter value={range} onChange={setRange} title="Filter dates:" />
+      </Paper>
 
-      <Box sx={{ mb: 2 }}>
-        <DateRangeFilter value={range} onChange={setRange} title="Find by date:" />
-      </Box>
-
-      {isMobile ? (
+      {/* Purchases List / Clean Actionable Empty State */}
+      {!loading && rows.length === 0 ? (
+        <Paper
+          sx={{
+            p: { xs: 3, sm: 5 },
+            textAlign: 'center',
+            borderRadius: '14px',
+            border: '1.5px dashed #cbd5e1',
+            bgcolor: '#ffffff',
+          }}
+        >
+          <Box
+            sx={{
+              width: 52,
+              height: 52,
+              borderRadius: '14px',
+              bgcolor: '#f0fdfa',
+              color: 'primary.main',
+              border: '1px solid #99f6e4',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              mb: 1.5,
+            }}
+          >
+            <DocumentScannerIcon sx={{ fontSize: 26 }} />
+          </Box>
+          <Typography variant="h6" sx={{ fontWeight: 800, fontSize: { xs: 17, sm: 19 }, mb: 0.75 }}>
+            {(range.from || range.to) ? 'No purchases in these dates' : 'No stock-in bills yet'}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 440, mx: 'auto', mb: (range.from || range.to) ? 2.5 : 0 }}>
+            {(range.from || range.to)
+              ? 'Clear the date filter above to see earlier distributor invoices, or add a new purchase above.'
+              : 'Use Scan Bill or Upload PDF / Photo in the top bar to extract medicines, batches & MRP automatically — or choose Manual Entry.'}
+          </Typography>
+          {(range.from || range.to) && (
+            <Button variant="outlined" onClick={() => setRange({ from: '', to: '' })} sx={{ textTransform: 'none', fontWeight: 700 }}>
+              Clear Date Filter
+            </Button>
+          )}
+        </Paper>
+      ) : isMobile ? (
         <Box>
           {loading && rows.length === 0 && (
             <Box sx={{ py: 1 }}>
@@ -610,24 +677,17 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
               ))}
             </Box>
           )}
-          {!loading && rows.length === 0 && (
-            <Alert severity="info">
-              {(range.from || range.to)
-                ? 'No purchases found in this date range. Tap the ✕ to clear the filter.'
-                : 'No purchases yet. Tap “New Entry” to add stock.'}
-            </Alert>
-          )}
           {rows.map((row) => <PurchaseCard key={row.id} row={row} isOwner={isOwner} onOpen={openDetail} />)}
         </Box>
       ) : loading && rows.length === 0 ? (
-        <Paper sx={{ p: 2, height: 560, borderRadius: 2 }}>
+        <Paper sx={{ p: 2, height: 560, borderRadius: '12px' }}>
           <Skeleton variant="rounded" height={52} sx={{ mb: 2 }} animation="wave" />
           {[1, 2, 3, 4, 5, 6].map((n) => (
             <Skeleton key={n} variant="rounded" height={56} sx={{ mb: 1.5 }} animation="wave" />
           ))}
         </Paper>
       ) : (
-        <Box sx={{ height: 560, bgcolor: 'background.paper', borderRadius: 2, border: '1px solid #e0e6e4' }}>
+        <Box sx={{ height: 560, bgcolor: 'background.paper', borderRadius: '12px', border: '1px solid #e0e6e4' }}>
           <DataGrid rows={rows} columns={columns} loading={loading} pageSizeOptions={[25, 50]} disableRowSelectionOnClick sx={{ border: 'none' }} />
         </Box>
       )}
