@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Box,
@@ -34,6 +34,35 @@ import {
   SUPPORT_WHATSAPP_LINK
 } from './landingCopy';
 import { HeroPhoneMockupSvg, DemoVideoPosterSvg } from '../components/landing/LandingVisuals';
+import InteractiveHeroDemo from '../components/landing/InteractiveHeroDemo';
+import SavingsCalculator from '../components/landing/SavingsCalculator';
+
+const TOUR_STEPS = [
+  {
+    step: 'Step 1 of 4 · Snap Distributor Bill',
+    title: 'Click a photo of any paper purchase invoice',
+    desc: 'Works with handwritten challans, thermal distributor prints, or PDF GST bills uploaded from WhatsApp.',
+    highlight: 'Saves ~16 mins of manual line-by-line typing per bill.',
+  },
+  {
+    step: 'Step 2 of 4 · Review & Confirm Stock',
+    title: 'Check batch, expiry & free scheme quantities once',
+    desc: 'Every detected strip count, batch code, purchase rate, and MRP appears in an editable review sheet before saving.',
+    highlight: 'Catches short-expiry stock before it even enters your shelf.',
+  },
+  {
+    step: 'Step 3 of 4 · Sell Fast With FEFO Queue',
+    title: 'Counter staff bills in seconds with earliest expiry first',
+    desc: 'Type a medicine name, press Enter to add to cart, and complete the bill with F8 — StackPharmacy pulls oldest safe batches first.',
+    highlight: 'Cuts counter queues and avoids forgotten dead stock.',
+  },
+  {
+    step: 'Step 4 of 4 · Share Invoice & Track Khata',
+    title: 'One-tap WhatsApp bill + daily closing summary',
+    desc: 'Send clean customer GST invoices directly on WhatsApp and track credit customers cleanly in Udhaar / Khata.',
+    highlight: 'Complete day-end total visible anytime on phone or counter PC.',
+  },
+];
 
 // Check at build time if the local video file is present in public/videos
 const videoModules =
@@ -45,9 +74,15 @@ const HAS_LOCAL_VIDEO_FILE = Object.keys(videoModules).length > 0;
 export default function Landing() {
   const auth = useAuth ? useAuth() : null;
   const user = auth?.user;
+  const [scrolled, setScrolled] = useState(false);
+  const [tourStep, setTourStep] = useState(null);
 
   useEffect(() => {
     document.title = `${BRAND_NAME} — ${BRAND_TAGLINE}`;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const onScroll = () => setScrolled(window.scrollY > 18);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   return (
@@ -66,7 +101,10 @@ export default function Landing() {
           borderBottom: '1px solid #E2E8F0',
           py: 1.75,
           px: { xs: 2, sm: 3 },
-          bgcolor: '#FFFFFF',
+          bgcolor: scrolled ? 'rgba(255, 255, 255, 0.88)' : '#FFFFFF',
+          backdropFilter: scrolled ? 'blur(12px)' : 'none',
+          boxShadow: scrolled ? '0 6px 24px -10px rgba(15, 23, 42, 0.1)' : 'none',
+          transition: 'background-color 0.2s ease, box-shadow 0.2s ease',
           position: 'sticky',
           top: 0,
           zIndex: 40
@@ -286,9 +324,11 @@ export default function Landing() {
               {HERO_COPY.secondaryCtaText}
             </Button>
           </Stack>
+        </Container>
 
-          {/* Visual: Phone-frame SVG mockup */}
-          <HeroPhoneMockupSvg />
+        {/* Visual: Interactive Hero Bill-to-Stock Walkthrough (renders HeroPhoneMockupSvg on initial paint) */}
+        <Container maxWidth="md" sx={{ px: { xs: 2, sm: 3 } }}>
+          <InteractiveHeroDemo />
         </Container>
       </Box>
 
@@ -348,13 +388,133 @@ export default function Landing() {
                   borderRadius: 3
                 }}
               />
-            ) : (
-              <Box>
+            ) : tourStep === null ? (
+              <Box
+                onClick={() => setTourStep(0)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setTourStep(0);
+                  }
+                }}
+                sx={{
+                  cursor: 'pointer',
+                  transition: 'transform 0.2s ease',
+                  '&:hover': { transform: 'scale(1.01)' }
+                }}
+              >
                 <DemoVideoPosterSvg />
-                <Box sx={{ p: 2, bgcolor: '#1E293B', borderTop: '1px solid #334155', textAlign: 'center' }}>
-                  <Typography sx={{ color: '#E2E8F0', fontSize: '0.88rem', fontWeight: 600 }}>
+                <Box
+                  sx={{
+                    p: 2,
+                    bgcolor: '#1E293B',
+                    borderTop: '1px solid #334155',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 1.5
+                  }}
+                >
+                  <Typography sx={{ color: '#E2E8F0', fontSize: '0.86rem', fontWeight: 600 }}>
                     {VIDEO_COPY.missingCaption}
                   </Typography>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTourStep(0);
+                    }}
+                    sx={{
+                      bgcolor: '#0F766E',
+                      color: '#FFFFFF',
+                      fontWeight: 700,
+                      fontSize: '0.78rem',
+                      textTransform: 'none',
+                      borderRadius: '8px',
+                      boxShadow: 'none',
+                      '&:hover': { bgcolor: '#0D9488' }
+                    }}
+                  >
+                    Open Interactive Tour
+                  </Button>
+                </Box>
+              </Box>
+            ) : (
+              <Box sx={{ p: { xs: 2.5, sm: 3.5 }, color: '#F8FAFC', textAlign: 'left' }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 1 }}>
+                  <Chip
+                    size="small"
+                    label={TOUR_STEPS[tourStep].step}
+                    sx={{ bgcolor: 'rgba(45, 212, 191, 0.16)', color: '#5EEAD4', fontWeight: 700, fontSize: '0.76rem' }}
+                  />
+                  <Button
+                    size="small"
+                    onClick={() => setTourStep(null)}
+                    sx={{ color: '#94A3B8', textTransform: 'none', fontSize: '0.78rem', fontWeight: 600 }}
+                  >
+                    Close Tour
+                  </Button>
+                </Box>
+                <Typography variant="h3" sx={{ fontSize: { xs: '1.15rem', sm: '1.35rem' }, fontWeight: 800, color: '#FFFFFF', mb: 1.25 }}>
+                  {TOUR_STEPS[tourStep].title}
+                </Typography>
+                <Typography sx={{ color: '#CBD5E1', fontSize: '0.92rem', lineHeight: 1.65, mb: 2 }}>
+                  {TOUR_STEPS[tourStep].desc}
+                </Typography>
+                <Box sx={{ p: 1.5, borderRadius: '10px', bgcolor: 'rgba(15, 118, 110, 0.22)', border: '1px solid rgba(94, 234, 212, 0.25)', mb: 2.5 }}>
+                  <Typography sx={{ color: '#99F6E4', fontSize: '0.84rem', fontWeight: 600 }}>
+                    Result: {TOUR_STEPS[tourStep].highlight}
+                  </Typography>
+                </Box>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Button
+                    size="small"
+                    disabled={tourStep === 0}
+                    onClick={() => setTourStep((s) => Math.max(0, s - 1))}
+                    sx={{ color: '#CBD5E1', textTransform: 'none', fontWeight: 700 }}
+                  >
+                    Previous
+                  </Button>
+                  <Stack direction="row" spacing={0.75}>
+                    {TOUR_STEPS.map((st, i) => (
+                      <Box
+                        key={st.step}
+                        onClick={() => setTourStep(i)}
+                        sx={{
+                          width: tourStep === i ? 20 : 8,
+                          height: 8,
+                          borderRadius: 4,
+                          bgcolor: tourStep === i ? '#2DD4BF' : '#475569',
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease'
+                        }}
+                      />
+                    ))}
+                  </Stack>
+                  {tourStep < TOUR_STEPS.length - 1 ? (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => setTourStep((s) => s + 1)}
+                      sx={{ bgcolor: '#0D9488', textTransform: 'none', fontWeight: 700, borderRadius: '8px', boxShadow: 'none' }}
+                    >
+                      Next Step
+                    </Button>
+                  ) : (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      component={RouterLink}
+                      to="/login"
+                      sx={{ bgcolor: '#0D9488', textTransform: 'none', fontWeight: 700, borderRadius: '8px', boxShadow: 'none' }}
+                    >
+                      Start Free Trial
+                    </Button>
+                  )}
                 </Box>
               </Box>
             )}
@@ -448,6 +608,9 @@ export default function Landing() {
           </Stack>
         </Container>
       </Box>
+
+      {/* INTERACTIVE SAVINGS ESTIMATOR & FAQ */}
+      <SavingsCalculator />
 
       {/* SECTION 4: PRICING (Honest and Simple) */}
       <Box

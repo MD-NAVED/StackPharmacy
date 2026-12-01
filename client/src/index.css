@@ -72,7 +72,7 @@ body,
   }
 }
 
-/* 4. Page Transitions: Fade in + 4px slide up on route change */
+/* 4. Page Transitions: Fade in + 4px slide up on route change (never hold transform after settling so fixed bars pin to viewport) */
 @keyframes pageFadeSlide {
   0% {
     opacity: 0;
@@ -80,12 +80,12 @@ body,
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 .page-transition {
-  animation: pageFadeSlide 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: pageFadeSlide 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 /* 5. Button Press: Contained buttons scale(0.97) on :active */
@@ -117,6 +117,33 @@ body,
     opacity: 0.82;
     transform: scale(0.97);
   }
+}
+
+/* 8. Interactive Hero AI Scan Laser Sweep */
+@keyframes scanBeam {
+  0%, 100% {
+    top: 4%;
+    opacity: 0.9;
+  }
+  50% {
+    top: 92%;
+    opacity: 1;
+  }
+}
+
+/* 9. Tactile Interactive Cards & Cart Row Entry */
+.interactive-card {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, border-color 180ms ease !important;
+}
+
+.interactive-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px -12px rgba(0, 105, 92, 0.22) !important;
+  border-color: #99f6e4 !important;
+}
+
+.cart-row-enter {
+  animation: itemFadeSlide 0.22s ease-out both;
 }
 
 /* Accessibility: Disable all animations for users with prefers-reduced-motion */

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Box, Typography, Paper, TextField, Button, Autocomplete, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, IconButton, Chip, Dialog,
   DialogTitle, DialogContent, DialogActions, Divider, Snackbar, Alert, InputAdornment,
-  Checkbox, FormControlLabel, useMediaQuery, Skeleton,
+  Checkbox, FormControlLabel, useMediaQuery, Skeleton, Stack,
 } from '@mui/material';
 import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -14,6 +15,7 @@ import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import PrintIcon from '@mui/icons-material/Print';
 import LocalPharmacyRoundedIcon from '@mui/icons-material/LocalPharmacyRounded';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import FlashOnIcon from '@mui/icons-material/FlashOn';
 import { api, getCachedData } from '../api';
 import { printInvoice } from '../printInvoice';
 import { fmt, fmtDate } from '../utils';
@@ -43,8 +45,12 @@ export default function Billing() {
   const [whatsappToast, setWhatsappToast] = useState(false);
   const [invoice, setInvoice] = useState(null); // {sale, items} after success
   const { user } = useAuth();
+  const location = useLocation();
   const [upgrade, setUpgrade] = useState(null);
   const can = (f) => tierAllows(userTier(user), f);
+  const searchInputRef = useRef(null);
+  const qtyInputRef = useRef(null);
+  const completeSaleRef = useRef(null);
 
   const loadMedicines = () =>
     api('/api/medicines')
@@ -56,6 +62,51 @@ export default function Billing() {
     loadMedicines();
     api('/api/settings').then(setSettings).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const prefillId = location?.state?.prefillMedicineId;
+    if (!prefillId || medicines.length === 0) return;
+    const match = medicines.find((m) => m.id === prefillId);
+    if (match) {
+      setSelected(match);
+      setTimeout(() => qtyInputRef.current?.focus(), 40);
+    }
+  }, [location?.state?.prefillMedicineId, medicines]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        completeSaleRef.current?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const quickAddMedicines = useMemo(
+    () => medicines.filter((m) => m.stock > 0).slice(0, 6),
+    [medicines]
+  );
+
+  const quickAddMedicine = (med) => {
+    if (!med || med.stock <= 0) return;
+    const existing = cart.find((c) => c.id === med.id);
+    const alreadyIn = existing ? existing.qty : 0;
+    if (alreadyIn + 1 > med.stock) {
+      setSnack({ severity: 'warning', message: `Only ${med.stock} units of ${med.name} in stock` });
+      return;
+    }
+    if (existing) {
+      setCart(cart.map((c) => (c.id === med.id ? { ...c, qty: c.qty + 1 } : c)));
+    } else {
+      setCart([...cart, { id: med.id, name: med.name, company: med.company, price: med.sell_price, gst_rate: med.gst_rate, stock: med.stock, qty: 1, logo_url: med.logo_url }]);
+    }
+  };
 
   const gstOn = !!settings?.gst_enabled;
 
@@ -89,6 +140,7 @@ export default function Billing() {
   };
 
   const completeSale = async () => {
+    if (!cart.length || busy || invoice) return;
     if (udhaar && !(Number(udhaarAmt) > 0)) {
       setSnack({ severity: 'warning', message: 'Please enter a valid credit amount (> 0)' });
       return;
@@ -135,12 +187,21 @@ export default function Billing() {
       setBusy(false);
     }
   };
+  completeSaleRef.current = completeSale;
 
   return (
-    <Box sx={{ pb: { xs: cart.length > 0 ? 10 : 2, md: 0 } }}>
-      <Typography variant="h5" sx={{ mb: { xs: 2, md: 3 }, fontSize: { xs: 20, md: 24 } }}>
-        Billing — New Sale
-      </Typography>
+    <Box sx={{ pb: { xs: cart.length > 0 ? 18 : 10, md: 0 } }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: { xs: 2, md: 3 } }}>
+        <Typography variant="h5" sx={{ fontSize: { xs: 20, md: 24 } }}>
+          Billing — New Sale
+        </Typography>
+        <Chip
+          size="small"
+          label="F2 Search · Enter Add · F8 Checkout"
+          variant="outlined"
+          sx={{ display: { xs: 'none', md: 'inline-flex' }, fontWeight: 600, color: 'text.secondary', borderColor: '#cbd5e1' }}
+        />
+      </Box>
 
       <Box sx={{ display: 'flex', gap: { xs: 2, md: 3 }, flexDirection: { xs: 'column', md: 'row' }, alignItems: 'flex-start' }}>
         {/* LEFT: search + cart */}
@@ -171,13 +232,21 @@ export default function Billing() {
                     </li>
                   );
                 }}
-                renderInput={(params) => <TextField {...params} label="Search medicine (name or company)" autoFocus size="small" />}
+                renderInput={(params) => <TextField {...params} inputRef={searchInputRef} label="Search medicine (F2)" autoFocus size="small" />}
               />
             )}
             <TextField
+              inputRef={qtyInputRef}
               size="small" type="number" label="Qty" value={qty}
               inputProps={{ min: 1 }}
               onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && selected && selected.stock > 0) {
+                  e.preventDefault();
+                  addToCart();
+                  searchInputRef.current?.focus();
+                }
+              }}
               sx={{ width: 90 }}
             />
             <Button
@@ -189,6 +258,34 @@ export default function Billing() {
             </Button>
           </Box>
 
+          {/* 1-Tap Quick-Add Top In-Stock Medicines */}
+          {quickAddMedicines.length > 0 && (
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mt: 1.5 }}>
+              <Chip
+                size="small"
+                icon={<FlashOnIcon sx={{ fontSize: '15px !important', color: '#0f766e !important' }} />}
+                label="Quick Add:"
+                sx={{ bgcolor: 'transparent', fontWeight: 700, color: 'text.secondary', px: 0 }}
+              />
+              {quickAddMedicines.map((med) => (
+                <Chip
+                  key={`qa-${med.id}`}
+                  size="small"
+                  clickable
+                  label={`${med.name} (${fmt(med.sell_price)})`}
+                  onClick={() => quickAddMedicine(med)}
+                  sx={{
+                    bgcolor: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    fontWeight: 600,
+                    fontSize: '0.75rem',
+                    '&:hover': { bgcolor: '#f0fdfa', borderColor: 'primary.main', color: 'primary.dark' },
+                  }}
+                />
+              ))}
+            </Stack>
+          )}
+
           {isMobile ? (
             /* Mobile: compact list rows with stepper — fast billing for 10+ items */
             <Box sx={{ mt: 2 }}>
@@ -198,7 +295,7 @@ export default function Billing() {
                 </Typography>
               )}
               {cart.map((c) => (
-                <Paper key={c.id} variant="outlined" sx={{ p: 1.2, mb: 1, bgcolor: '#fafbfb', borderRadius: 2 }}>
+                <Paper key={c.id} variant="outlined" className="cart-row-enter" sx={{ p: 1.2, mb: 1, bgcolor: '#fafbfb', borderRadius: 2 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flexGrow: 1 }}>
                       <MedicineLogo src={c.logo_url} text={c.company || c.name} />
@@ -366,7 +463,7 @@ export default function Billing() {
           elevation={6}
           sx={{
             position: 'fixed',
-            bottom: 0,
+            bottom: 58,
             left: 0,
             right: 0,
             p: 1.5,

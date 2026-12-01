@@ -102,13 +102,26 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
   const [upgrade, setUpgrade] = useState(null);
   const can = (f) => tierAllows(userTier(user), f);
 
+  const [scanPrompt, setScanPrompt] = useState(false);
+
   let locationState = null;
+  let locationSearch = '';
   try {
     const loc = useLocation();
     locationState = loc?.state;
+    locationSearch = loc?.search || '';
   } catch {
     /* safe if outside router in tests */
   }
+
+  useEffect(() => {
+    const params = new URLSearchParams(locationSearch);
+    if (params.get('action') === 'scan') {
+      setScanPrompt(true);
+    } else {
+      setScanPrompt(false);
+    }
+  }, [locationSearch]);
 
   useEffect(() => {
     if (locationState?.open && locationState?.prefillMedicineId) {
@@ -522,7 +535,19 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           onChange={handleScanInvoice}
         />
 
-        <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 1,
+            flexWrap: 'wrap',
+            borderRadius: '12px',
+            p: scanPrompt ? 0.75 : 0,
+            bgcolor: scanPrompt ? 'rgba(123, 31, 162, 0.06)' : 'transparent',
+            border: scanPrompt ? '1.5px solid rgba(123, 31, 162, 0.35)' : 'none',
+            transition: 'all 0.2s ease',
+          }}
+        >
           <Button
             variant="contained"
             color="secondary"
@@ -561,6 +586,12 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           {isMobile ? 'Manual Entry' : 'Manual Purchase Entry'}
         </Button>
       </Box>
+
+      {scanPrompt && (
+        <Alert severity="success" onClose={() => setScanPrompt(false)} sx={{ mb: 1.5, borderRadius: '10px', fontWeight: 600 }}>
+          Quick Bill Scan Ready — tap Camera se Scan or Gallery / PDF se Upload above to auto-fill supplier items.
+        </Alert>
+      )}
 
       <Alert severity="info" icon={<DocumentScannerIcon />} sx={{ mb: 2 }}>
         📷 <b>AI Invoice Scanner (Beta) Enabled</b>: Camera photo, Gallery image, ya PDF e-invoice upload karke medicines, batches & rates automatically extract karein.

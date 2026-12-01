@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   AppBar, Toolbar, Typography, IconButton, Box, Chip, Badge, Drawer, Divider,
-  List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Avatar,
+  List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Avatar, Button, Popover, Paper, Stack,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import LogoutIcon from '@mui/icons-material/Logout';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import CameraAltOutlinedIcon from '@mui/icons-material/CameraAltOutlined';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import BrandMark, { BrandWordmark } from '../components/BrandMark';
 import SpaceDashboardIcon from '@mui/icons-material/SpaceDashboard';
 import PointOfSaleIcon from '@mui/icons-material/PointOfSale';
@@ -21,6 +24,8 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { getTrialDaysRemaining } from '../tiers';
 import { BRAND_NAME } from '../config/branding';
+import { fmtQty } from '../utils';
+import CommandPalette from '../components/CommandPalette';
 
 const DRAWER_WIDTH = 248;
 
@@ -30,13 +35,38 @@ export default function AppLayout() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [storeName, setStoreName] = useState('');
-  const [alertCount, setAlertCount] = useState(0);
+  const [alertsData, setAlertsData] = useState(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [bellAnchor, setBellAnchor] = useState(null);
   const trialDaysLeft = getTrialDaysRemaining(user);
+  const alertCount = (alertsData?.counts?.low || 0) + (alertsData?.counts?.expiring || 0);
 
   useEffect(() => {
+    setBellAnchor(null);
     api('/api/settings').then((s) => setStoreName(s.store_name)).catch(() => {});
-    api('/api/alerts').then((a) => setAlertCount(a.counts.low + a.counts.expiring)).catch(() => {});
+    api('/api/alerts').then(setAlertsData).catch(() => {});
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = e.target?.tagName?.toLowerCase();
+        const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+        if (!isEditable) {
+          e.preventDefault();
+          setCmdOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const nav = [
     { label: 'Dashboard', icon: <SpaceDashboardIcon />, to: '/dashboard' },
@@ -93,7 +123,18 @@ export default function AppLayout() {
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
-      <AppBar position="fixed" color="inherit" sx={{ width: '100%', left: 0, zIndex: (t) => t.zIndex.drawer + 1, borderBottom: '1px solid #e0e6e4' }}>
+      <AppBar
+        position="fixed"
+        color="inherit"
+        sx={{
+          width: '100%',
+          left: 0,
+          zIndex: (t) => t.zIndex.drawer + 1,
+          borderBottom: '1px solid #e0e6e4',
+          bgcolor: 'rgba(255, 255, 255, 0.92)',
+          backdropFilter: 'blur(10px)',
+        }}
+      >
         <Toolbar>
           <IconButton edge="start" sx={{ mr: 1, display: { sm: 'none' } }} onClick={() => setMobileOpen(!mobileOpen)}>
             <MenuIcon />
@@ -102,6 +143,42 @@ export default function AppLayout() {
           <Typography variant="h6" sx={{ flex: '1 1 0', minWidth: 0, mr: 1, fontSize: { xs: 16, sm: 20 }, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {storeName || <BrandWordmark variant="light" typographyProps={{ component: 'span' }} sx={{ fontSize: { xs: 16, sm: 20 } }} />}
           </Typography>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => setCmdOpen(true)}
+            startIcon={<SearchRoundedIcon sx={{ fontSize: 18 }} />}
+            sx={{
+              display: { xs: 'none', md: 'inline-flex' },
+              mr: 1.5,
+              borderRadius: '10px',
+              borderColor: '#cbd5e1',
+              color: 'text.secondary',
+              bgcolor: '#f8fafc',
+              textTransform: 'none',
+              px: 1.5,
+              fontWeight: 600,
+              '&:hover': { borderColor: 'primary.main', bgcolor: '#f0fdfa', color: 'primary.main' },
+            }}
+          >
+            Quick Search
+            <Chip label="Ctrl+K" size="small" sx={{ ml: 1, height: 19, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#fff', border: '1px solid #e2e8f0' }} />
+          </Button>
+          <Tooltip title="Quick Search (Ctrl+K or /)">
+            <IconButton onClick={() => setCmdOpen(true)} sx={{ display: { xs: 'inline-flex', md: 'none' }, mr: 0.5, color: 'text.secondary' }}>
+              <SearchRoundedIcon />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Low Stock & Expiry Alerts">
+            <IconButton
+              onClick={(e) => setBellAnchor(bellAnchor ? null : e.currentTarget)}
+              sx={{ mr: 1, color: alertCount > 0 ? 'warning.dark' : 'text.secondary' }}
+            >
+              <Badge badgeContent={alertCount} color="error" max={99}>
+                <NotificationsActiveIcon />
+              </Badge>
+            </IconButton>
+          </Tooltip>
           {trialDaysLeft !== null && (
             <Chip
               size="small"
@@ -122,10 +199,10 @@ export default function AppLayout() {
             color={user.role === 'owner' ? 'primary' : 'default'}
             variant={user.role === 'owner' ? 'filled' : 'outlined'}
             label={user.role === 'owner' ? 'Owner' : 'Staff'}
-            sx={{ mr: 1.5 }}
+            sx={{ mr: 1.5, display: { xs: 'none', md: 'inline-flex' } }}
           />
           <Tooltip title={user.name}>
-            <Avatar sx={{ width: 32, height: 32, bgcolor: 'primary.main', fontSize: 14, mr: 1 }}>
+            <Avatar sx={{ display: { xs: 'none', sm: 'flex' }, width: 32, height: 32, bgcolor: 'primary.main', fontSize: 14, mr: 1 }}>
               {user.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()}
             </Avatar>
           </Tooltip>
@@ -151,12 +228,180 @@ export default function AppLayout() {
         {drawer}
       </Drawer>
 
-      <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 3 }, minWidth: 0, width: { sm: `calc(100% - ${DRAWER_WIDTH}px)` } }}>
+      <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 3 }, pb: { xs: 10, sm: 3 }, minWidth: 0, width: { sm: `calc(100% - ${DRAWER_WIDTH}px)` } }}>
         <Toolbar />
         <Box key={location.pathname} className="page-transition">
           <Outlet />
         </Box>
       </Box>
+
+      {/* Mobile Sticky Quick Navigation Bar */}
+      <Paper
+        elevation={0}
+        sx={{
+          display: { xs: 'flex', sm: 'none' },
+          position: 'fixed',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 58,
+          zIndex: (t) => t.zIndex.drawer + 2,
+          borderTop: '1px solid #cbd5e1',
+          bgcolor: 'rgba(255, 255, 255, 0.96)',
+          backdropFilter: 'blur(10px)',
+          justifyContent: 'space-around',
+          alignItems: 'center',
+          px: 0.5,
+        }}
+      >
+        {[
+          { label: 'Home', to: '/dashboard', icon: <SpaceDashboardIcon fontSize="small" /> },
+          { label: 'Bill', to: '/billing', icon: <PointOfSaleIcon fontSize="small" /> },
+          { label: 'Scan', to: '/purchases?action=scan', matchPath: '/purchases', icon: <CameraAltOutlinedIcon fontSize="small" /> },
+          { label: 'Stock', to: '/medicines', icon: <MedicationIcon fontSize="small" /> },
+          {
+            label: 'Alerts',
+            to: '/alerts',
+            icon: (
+              <Badge badgeContent={alertCount} color="error" max={99}>
+                <NotificationsActiveIcon fontSize="small" />
+              </Badge>
+            ),
+          },
+        ].map((item) => {
+          const active = location.pathname === (item.matchPath || item.to);
+          return (
+            <Button
+              key={item.to}
+              onClick={() => navigate(item.to)}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 0.25,
+                py: 0.5,
+                textTransform: 'none',
+                borderRadius: 0,
+                color: active ? 'primary.main' : 'text.secondary',
+                fontWeight: active ? 800 : 600,
+              }}
+            >
+              {item.icon}
+              <Typography sx={{ fontSize: '0.67rem', fontWeight: 'inherit', lineHeight: 1 }}>
+                {item.label}
+              </Typography>
+            </Button>
+          );
+        })}
+      </Paper>
+
+      {/* Interactive Alerts Bell Popover */}
+      <Popover
+        open={Boolean(bellAnchor)}
+        anchorEl={bellAnchor}
+        onClose={() => setBellAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        PaperProps={{
+          sx: {
+            width: 340,
+            maxWidth: 'calc(100vw - 24px)',
+            mt: 1,
+            borderRadius: '14px',
+            border: '1px solid #cbd5e1',
+            boxShadow: '0 18px 40px -16px rgba(15, 23, 42, 0.22)',
+          },
+        }}
+      >
+        <Box sx={{ p: 2, borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Box>
+            <Typography fontWeight={800} fontSize="0.95rem">Store Alerts</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {alertCount > 0 ? `${alertCount} urgent items need review` : 'All stock and expiry levels look healthy'}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            endIcon={<ArrowForwardIcon sx={{ fontSize: 15 }} />}
+            onClick={() => {
+              setBellAnchor(null);
+              navigate('/alerts');
+            }}
+            sx={{ textTransform: 'none', fontWeight: 700 }}
+          >
+            Open All
+          </Button>
+        </Box>
+        <Box sx={{ maxHeight: 300, overflowY: 'auto', p: 1.25 }}>
+          {alertCount === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ p: 2, textAlign: 'center' }}>
+              Zero low-stock or near-expiry alerts right now.
+            </Typography>
+          ) : (
+            <Stack spacing={0.75}>
+              {(alertsData?.expiring || []).slice(0, 4).map((e) => (
+                <Paper
+                  key={`pop-exp-${e.id}`}
+                  elevation={0}
+                  onClick={() => {
+                    setBellAnchor(null);
+                    navigate('/alerts');
+                  }}
+                  sx={{
+                    p: 1.25,
+                    borderRadius: '10px',
+                    bgcolor: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    cursor: 'pointer',
+                    '&:hover': { bgcolor: '#fee2e2' },
+                  }}
+                >
+                  <Typography fontSize="0.82rem" fontWeight={700} color="error.dark">
+                    {e.days_left < 0 ? 'EXPIRED' : 'Expiring soon'}: {e.name}
+                  </Typography>
+                  <Typography fontSize="0.74rem" color="text.secondary">
+                    Batch {e.batch_number} · {e.days_left < 0 ? `${fmtQty(e.quantity)} dead units` : `${e.days_left} days left`}
+                  </Typography>
+                </Paper>
+              ))}
+              {(alertsData?.low || []).slice(0, 4).map((l) => (
+                <Paper
+                  key={`pop-low-${l.id}`}
+                  elevation={0}
+                  onClick={() => {
+                    setBellAnchor(null);
+                    navigate('/alerts');
+                  }}
+                  sx={{
+                    p: 1.25,
+                    borderRadius: '10px',
+                    bgcolor: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    cursor: 'pointer',
+                    '&:hover': { bgcolor: '#fef3c7' },
+                  }}
+                >
+                  <Typography fontSize="0.82rem" fontWeight={700} color="warning.dark">
+                    Low Stock: {l.name}
+                  </Typography>
+                  <Typography fontSize="0.74rem" color="text.secondary">
+                    {l.company} · Only {fmtQty(l.stock)} left
+                  </Typography>
+                </Paper>
+              ))}
+            </Stack>
+          )}
+        </Box>
+      </Popover>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        role={user.role}
+        alertCount={alertCount}
+      />
     </Box>
   );
 }
