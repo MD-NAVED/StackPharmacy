@@ -396,6 +396,9 @@ export default function Privacy() {
           <Typography variant="caption" sx={{ color: '#64748B', display: 'block', fontSize: '0.78rem' }}>
             © {new Date().getFullYear()} {BRAND_NAME}. All rights reserved.
           </Typography>
+          <Typography variant="caption" sx={{ color: '#475569', display: 'block', fontSize: '0.72rem', mt: 0.75 }}>
+            UI Icons: Solar by 480 Design (CC BY 4.0)
+          </Typography>
         </Container>
       </Box>
     </Box>

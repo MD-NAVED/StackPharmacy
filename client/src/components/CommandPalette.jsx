@@ -63,7 +63,9 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         subtitle: 'Open fast FEFO POS & billing counter',
         to: '/billing',
         tag: 'POS',
-        icon: <NavBillingIcon size={18} />,
+        icon: <NavBillingIcon size={17} />,
+        iconBg: '#E0F2FE',
+        iconColor: '#0284C7',
       },
       {
         id: 'act-scan',
@@ -72,7 +74,9 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         subtitle: 'Upload photo or PDF purchase bill',
         to: '/purchases?action=scan',
         tag: 'AI Scan',
-        icon: <NavScanIcon size={18} />,
+        icon: <NavScanIcon size={17} />,
+        iconBg: '#F0FDFA',
+        iconColor: '#0D9488',
       },
       {
         id: 'act-alerts',
@@ -82,7 +86,9 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         to: '/alerts',
         tag: alertCount > 0 ? `${alertCount} Alerts` : 'Check',
         tagColor: alertCount > 0 ? 'error' : 'default',
-        icon: <NavAlertsIcon size={18} />,
+        icon: <NavAlertsIcon size={17} />,
+        iconBg: '#FFEDD5',
+        iconColor: '#EA580C',
       },
       {
         id: 'act-khata',
@@ -91,20 +97,22 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         subtitle: 'View customer udhaar & record payments',
         to: '/khata',
         tag: 'Khata',
-        icon: <NavKhataIcon size={18} />,
+        icon: <NavKhataIcon size={17} />,
+        iconBg: '#FEF3C7',
+        iconColor: '#D97706',
       },
     ];
 
     const pages = [
-      { id: 'pg-dash', group: 'Pages', label: 'Dashboard', subtitle: 'Daily sales chart & store KPIs', to: '/dashboard', icon: <NavDashboardIcon size={18} /> },
-      { id: 'pg-med', group: 'Pages', label: 'Medicines Catalog', subtitle: 'Browse strips, prices & stock levels', to: '/medicines', icon: <NavMedicineIcon size={18} /> },
-      { id: 'pg-pur', group: 'Pages', label: 'Purchases (Stock In)', subtitle: 'Distributor bills & batch history', to: '/purchases', icon: <NavPurchaseIcon size={18} /> },
-      { id: 'pg-rep', group: 'Pages', label: 'Reports', subtitle: 'Sales, GST & margin summaries', to: '/reports', icon: <NavReportsIcon size={18} /> },
+      { id: 'pg-dash', group: 'Pages', label: 'Dashboard', subtitle: 'Daily sales chart & store KPIs', to: '/dashboard', icon: <NavDashboardIcon size={17} />, iconBg: '#CCFBF1', iconColor: '#00695C' },
+      { id: 'pg-med', group: 'Pages', label: 'Medicines Catalog', subtitle: 'Browse strips, prices & stock levels', to: '/medicines', icon: <NavMedicineIcon size={17} />, iconBg: '#FFE4E6', iconColor: '#E11D48' },
+      { id: 'pg-pur', group: 'Pages', label: 'Purchases (Stock In)', subtitle: 'Distributor bills & batch history', to: '/purchases', icon: <NavPurchaseIcon size={17} />, iconBg: '#EDE9FE', iconColor: '#7C3AED' },
+      { id: 'pg-rep', group: 'Pages', label: 'Reports', subtitle: 'Sales, GST & margin summaries', to: '/reports', icon: <NavReportsIcon size={17} />, iconBg: '#CFFAFE', iconColor: '#0891B2' },
       ...(role === 'owner'
         ? [
-            { id: 'pg-comp', group: 'Pages', label: 'Companies & Distributors', subtitle: 'Manage supplier directory', to: '/companies', icon: <NavCompanyIcon size={18} /> },
-            { id: 'pg-set', group: 'Pages', label: 'Settings', subtitle: 'Store name, GST & WhatsApp config', to: '/settings', icon: <NavSettingsIcon size={18} /> },
-            { id: 'pg-sub', group: 'Pages', label: 'Subscription & Plan', subtitle: 'Manage plan and trial status', to: '/subscription', icon: <NavSubscriptionIcon size={18} /> },
+            { id: 'pg-comp', group: 'Pages', label: 'Companies & Distributors', subtitle: 'Manage supplier directory', to: '/companies', icon: <NavCompanyIcon size={17} />, iconBg: '#E0E7FF', iconColor: '#4F46E5' },
+            { id: 'pg-set', group: 'Pages', label: 'Settings', subtitle: 'Store name, GST & WhatsApp config', to: '/settings', icon: <NavSettingsIcon size={17} />, iconBg: '#F1F5F9', iconColor: '#475569' },
+            { id: 'pg-sub', group: 'Pages', label: 'Subscription & Plan', subtitle: 'Manage plan and trial status', to: '/subscription', icon: <NavSubscriptionIcon size={17} />, iconBg: '#FEF9C3', iconColor: '#CA8A04' },
           ]
         : []),
     ];
@@ -260,8 +268,21 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
                     },
                   }}
                 >
-                  <ListItemIcon sx={{ minWidth: 36, color: selected ? 'primary.main' : 'text.secondary' }}>
-                    {item.icon}
+                  <ListItemIcon sx={{ minWidth: 40 }}>
+                    <Box
+                      sx={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: '8px',
+                        bgcolor: item.iconBg || '#FFE4E6',
+                        color: item.iconColor || '#E11D48',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {item.icon}
+                    </Box>
                   </ListItemIcon>
                   <ListItemText
                     primary={item.label}

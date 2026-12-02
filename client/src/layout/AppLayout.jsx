@@ -71,16 +71,16 @@ export default function AppLayout() {
   }, []);
 
   const nav = [
-    { group: 'Counter', label: 'Dashboard', icon: <NavDashboardIcon size={18} />, to: '/dashboard' },
-    { group: 'Counter', label: 'Billing (New Sale)', icon: <NavBillingIcon size={18} />, to: '/billing' },
-    { group: 'Counter', label: 'Credit Book (Khata)', icon: <NavKhataIcon size={18} />, to: '/khata' },
-    { group: 'Inventory', label: 'Medicines', icon: <NavMedicineIcon size={18} />, to: '/medicines' },
-    ...(user.role === 'owner' ? [{ group: 'Inventory', label: 'Companies', icon: <NavCompanyIcon size={18} />, to: '/companies' }] : []),
-    { group: 'Inventory', label: 'Purchases (Stock In)', icon: <NavPurchaseIcon size={18} />, to: '/purchases' },
-    { group: 'Inventory', label: 'Alerts', icon: <NavAlertsIcon size={18} />, to: '/alerts', badge: alertCount },
-    { group: 'Store', label: 'Reports', icon: <NavReportsIcon size={18} />, to: '/reports' },
-    ...(user.role === 'owner' ? [{ group: 'Store', label: 'Settings', icon: <NavSettingsIcon size={18} />, to: '/settings' }] : []),
-    ...(user.role === 'owner' ? [{ group: 'Store', label: 'Subscription', icon: <NavSubscriptionIcon size={18} />, to: '/subscription' }] : []),
+    { group: 'Counter', label: 'Dashboard', icon: <NavDashboardIcon size={18} />, iconBg: '#CCFBF1', iconColor: '#00695C', to: '/dashboard' },
+    { group: 'Counter', label: 'Billing (New Sale)', icon: <NavBillingIcon size={18} />, iconBg: '#E0F2FE', iconColor: '#0284C7', to: '/billing' },
+    { group: 'Counter', label: 'Credit Book (Khata)', icon: <NavKhataIcon size={18} />, iconBg: '#FEF3C7', iconColor: '#D97706', to: '/khata' },
+    { group: 'Inventory', label: 'Medicines', icon: <NavMedicineIcon size={18} />, iconBg: '#FFE4E6', iconColor: '#E11D48', to: '/medicines' },
+    ...(user.role === 'owner' ? [{ group: 'Inventory', label: 'Companies', icon: <NavCompanyIcon size={18} />, iconBg: '#E0E7FF', iconColor: '#4F46E5', to: '/companies' }] : []),
+    { group: 'Inventory', label: 'Purchases (Stock In)', icon: <NavPurchaseIcon size={18} />, iconBg: '#EDE9FE', iconColor: '#7C3AED', to: '/purchases' },
+    { group: 'Inventory', label: 'Alerts', icon: <NavAlertsIcon size={18} />, iconBg: '#FFEDD5', iconColor: '#EA580C', to: '/alerts', badge: alertCount },
+    { group: 'Store', label: 'Reports', icon: <NavReportsIcon size={18} />, iconBg: '#CFFAFE', iconColor: '#0891B2', to: '/reports' },
+    ...(user.role === 'owner' ? [{ group: 'Store', label: 'Settings', icon: <NavSettingsIcon size={18} />, iconBg: '#F1F5F9', iconColor: '#475569', to: '/settings' }] : []),
+    ...(user.role === 'owner' ? [{ group: 'Store', label: 'Subscription', icon: <NavSubscriptionIcon size={18} />, iconBg: '#FEF9C3', iconColor: '#CA8A04', to: '/subscription' }] : []),
   ];
 
   const doLogout = async () => {
@@ -135,8 +135,7 @@ export default function AppLayout() {
                     bgcolor: '#f0fdfa',
                     color: '#00695c',
                     '& .nav-icon-box': {
-                      bgcolor: '#ccfbf1',
-                      color: '#00695c',
+                      transform: 'scale(1.06)',
                     },
                   },
                   '&.Mui-selected': {
@@ -147,8 +146,9 @@ export default function AppLayout() {
                       background: 'linear-gradient(135deg, #005b4f 0%, #0b8277 100%)',
                     },
                     '& .nav-icon-box': {
-                      bgcolor: 'rgba(255, 255, 255, 0.2)',
+                      bgcolor: 'rgba(255, 255, 255, 0.22)',
                       color: '#fff',
+                      transform: 'none',
                     },
                   },
                 }}
@@ -160,8 +160,8 @@ export default function AppLayout() {
                       width: 30,
                       height: 30,
                       borderRadius: '8px',
-                      bgcolor: '#f1f5f4',
-                      color: '#475569',
+                      bgcolor: active ? 'rgba(255, 255, 255, 0.22)' : item.iconBg,
+                      color: active ? '#fff' : item.iconColor,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
