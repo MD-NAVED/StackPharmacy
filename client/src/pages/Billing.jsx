@@ -4,7 +4,7 @@ import {
   Box, Typography, Paper, TextField, Button, Autocomplete, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, IconButton, Chip, Dialog,
   DialogTitle, DialogContent, DialogActions, Divider, Snackbar, Alert, InputAdornment,
-  Checkbox, FormControlLabel, useMediaQuery, Skeleton, Stack,
+  Checkbox, FormControlLabel, useMediaQuery, Skeleton, Stack, Tooltip,
 } from '@mui/material';
 import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -35,9 +35,21 @@ function readBillingDraft() {
 }
 
 const PAYMENT_MODES = [
-  { id: 'cash', label: 'Cash' },
-  { id: 'upi', label: 'UPI / GPay' },
-  { id: 'card', label: 'Card' },
+  {
+    id: 'cash',
+    label: 'Cash',
+    hint: 'Logs this bill under Cash in Dashboard & Reports, and marks Paid via CASH on the receipt.',
+  },
+  {
+    id: 'upi',
+    label: 'UPI / GPay',
+    hint: 'Records collection as UPI in Dashboard & Reports (collect via your store QR separately; no QR shown here).',
+  },
+  {
+    id: 'card',
+    label: 'Card',
+    hint: 'Records collection as Card in Dashboard & Reports (swipe on your POS card machine separately).',
+  },
 ];
 
 import MedicineLogo from '../components/MedicineLogo';
@@ -519,16 +531,36 @@ export default function Billing() {
             {PAYMENT_MODES.map((m) => {
               const active = paymentMode === m.id && !(udhaar && Number(udhaarAmt) >= totals.total - 0.01);
               return (
-                <Chip
+                <Tooltip
                   key={m.id}
-                  label={m.label}
-                  clickable
-                  size="small"
-                  color={active ? 'primary' : 'default'}
-                  variant={active ? 'filled' : 'outlined'}
-                  onClick={() => setPaymentMode(m.id)}
-                  sx={{ flex: 1, fontWeight: 700 }}
-                />
+                  title={m.hint}
+                  arrow
+                  placement="top"
+                  enterDelay={150}
+                  slotProps={{
+                    tooltip: {
+                      sx: {
+                        fontSize: '0.74rem',
+                        lineHeight: 1.45,
+                        maxWidth: 235,
+                        px: 1.25,
+                        py: 0.85,
+                        bgcolor: '#0F172A',
+                      },
+                    },
+                    arrow: { sx: { color: '#0F172A' } },
+                  }}
+                >
+                  <Chip
+                    label={m.label}
+                    clickable
+                    size="small"
+                    color={active ? 'primary' : 'default'}
+                    variant={active ? 'filled' : 'outlined'}
+                    onClick={() => setPaymentMode(m.id)}
+                    sx={{ flex: 1, fontWeight: 700 }}
+                  />
+                </Tooltip>
               );
             })}
           </Stack>
