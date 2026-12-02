@@ -18,7 +18,7 @@ import MedicineLogo from '../components/MedicineLogo';
 import { fmt, MEDICINE_TYPES, GST_RATES } from '../utils';
 
 const EMPTY_FORM = {
-  name: '', company: '', type: 'Tablet', shelf: '', salt: '', barcode: '',
+  name: '', company: '', type: 'Tablet', shelf: '', salt: '', barcode: '', hsn_code: '',
   buy_price: '', sell_price: '', gst_rate: 12, low_stock_threshold: 10,
 };
 
@@ -80,6 +80,12 @@ function MedicineCard({ row, isOwner, onEdit, onBatches, onDelete }) {
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>GST</Typography>
           <Typography sx={{ fontSize: 14, fontWeight: 600 }}>{row.gst_rate}%</Typography>
         </Box>
+        {row.hsn_code && (
+          <Box>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>HSN</Typography>
+            <Typography sx={{ fontSize: 14, fontWeight: 600 }}>{row.hsn_code}</Typography>
+          </Box>
+        )}
       </Box>
     </Paper>
   );
@@ -124,7 +130,7 @@ export default function Medicines() {
     setEditing(row);
     setForm({
       name: row.name, company: row.company, type: row.type, shelf: row.shelf,
-      salt: row.salt || '', barcode: row.barcode || '',
+      salt: row.salt || '', barcode: row.barcode || '', hsn_code: row.hsn_code || '',
       buy_price: row.buy_price, sell_price: row.sell_price,
       gst_rate: row.gst_rate, low_stock_threshold: row.low_stock_threshold,
     });
@@ -200,7 +206,7 @@ export default function Medicines() {
 
   const columns = [
     {
-      field: 'name', headerName: 'Medicine', flex: 1.4, minWidth: 240,
+      field: 'name', headerName: 'Medicine', flex: 1.4, minWidth: 200,
       renderCell: (p) => (
         // lineHeight reset matters: the cell inherits line-height = rowHeight (61px),
         // which turns the inline caption span into a 61px line box and clips the column
@@ -215,10 +221,10 @@ export default function Medicines() {
         </Box>
       ),
     },
-    { field: 'type', headerName: 'Type', width: 110, renderCell: (p) => <Chip size="small" variant="outlined" label={p.value} /> },
-    { field: 'shelf', headerName: 'Shelf', width: 90 },
+    { field: 'type', headerName: 'Type', width: 92, renderCell: (p) => <Chip size="small" variant="outlined" label={p.value} /> },
+    { field: 'shelf', headerName: 'Shelf', width: 72 },
     {
-      field: 'stock', headerName: 'Stock', width: 110, type: 'number',
+      field: 'stock', headerName: 'Stock', width: 96, type: 'number',
       renderCell: (p) => (
         <Chip
           size="small"
@@ -229,12 +235,13 @@ export default function Medicines() {
         />
       ),
     },
-    { field: 'buy_price', headerName: 'Buy', width: 100, type: 'number', valueFormatter: (value) => fmt(value) },
-    { field: 'sell_price', headerName: 'Sell', width: 100, type: 'number', valueFormatter: (value) => fmt(value) },
-    { field: 'gst_rate', headerName: 'GST %', width: 80, type: 'number' },
-    { field: 'low_stock_threshold', headerName: 'Alert At', width: 90, type: 'number' },
+    { field: 'buy_price', headerName: 'Buy', width: 84, type: 'number', valueFormatter: (value) => fmt(value) },
+    { field: 'sell_price', headerName: 'Sell', width: 84, type: 'number', valueFormatter: (value) => fmt(value) },
+    { field: 'gst_rate', headerName: 'GST %', width: 68, type: 'number' },
+    { field: 'hsn_code', headerName: 'HSN', width: 96, renderCell: (p) => p.value || '—' },
+    { field: 'low_stock_threshold', headerName: 'Alert At', width: 78, type: 'number' },
     {
-      field: 'batches', headerName: 'Batches', width: 110, sortable: false, filterable: false,
+      field: 'batches', headerName: 'Batches', width: 96, sortable: false, filterable: false,
       renderCell: (p) => (
         <Button size="small" startIcon={<InventoryIcon />} onClick={() => setBatchFor(p.row)}>
           View
@@ -242,7 +249,7 @@ export default function Medicines() {
       ),
     },
     ...(isOwner ? [{
-      field: 'actions', headerName: '', width: 100, sortable: false, filterable: false,
+      field: 'actions', headerName: '', width: 84, sortable: false, filterable: false,
       renderCell: (p) => (
         <Box>
           <Tooltip title="Edit details">
@@ -329,6 +336,13 @@ export default function Medicines() {
             <TextField select label="GST Rate %" value={form.gst_rate} onChange={(e) => setForm({ ...form, gst_rate: e.target.value })}>
               {GST_RATES.map((r) => <MenuItem key={r} value={r}>{r}%</MenuItem>)}
             </TextField>
+            <TextField
+              label="HSN Code (optional)"
+              placeholder="e.g. 3004"
+              inputProps={{ maxLength: 12 }}
+              value={form.hsn_code || ''}
+              onChange={(e) => setForm({ ...form, hsn_code: e.target.value.replace(/[^A-Za-z0-9]/g, '') })}
+            />
             <TextField label="Low Stock Alert At" type="number" inputProps={{ min: 0 }} value={form.low_stock_threshold} onChange={(e) => setForm({ ...form, low_stock_threshold: e.target.value })} />
             <TextField label="Composition / Salt (optional)" placeholder="e.g. Paracetamol 650mg" value={form.salt} onChange={(e) => setForm({ ...form, salt: e.target.value })} />
             <TextField label="Barcode (optional USB scan)" placeholder="Scan or type barcode" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />

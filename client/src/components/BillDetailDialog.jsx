@@ -12,6 +12,7 @@ import BlockIcon from '@mui/icons-material/Block';
 import { api } from '../api';
 import { printInvoice } from '../printInvoice';
 import { fmt, fmtDateTime, fmtDate } from '../utils';
+import { splitCgstSgst } from '../utils/gst';
 
 export function statusChip(status, returnedUnits) {
   if (status === 'cancelled') return <Chip size="small" color="error" label="Cancelled" />;
@@ -151,7 +152,7 @@ export default function BillDetailDialog({ saleId, settings, onClose, onChanged 
                         <TableCell>
                           <Typography sx={{ fontSize: 14, fontWeight: 600 }}>{it.medicine_name}</Typography>
                           <Typography variant="caption" color="text.secondary">
-                            {it.company} · Batch {it.batch_number} · Exp {fmtDate(it.expiry_date)}
+                            {[it.company, it.hsn_code ? `HSN ${it.hsn_code}` : '', `Batch ${it.batch_number}`, `Exp ${fmtDate(it.expiry_date)}`, Number(it.gst_rate) > 0 ? `GST ${it.gst_rate}%` : ''].filter(Boolean).join(' · ')}
                           </Typography>
                           {it.returned_qty > 0 && (
                             <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>
@@ -255,8 +256,18 @@ export default function BillDetailDialog({ saleId, settings, onClose, onChanged 
             <Divider sx={{ my: 2 }} />
 
             <Box sx={{ maxWidth: 320, ml: 'auto' }}>
-              <Row label="Subtotal" value={fmt(sale.subtotal)} />
-              <Row label="GST" value={fmt(sale.gst_amount)} />
+              <Row label={Number(sale.gst_amount) > 0 ? 'Taxable Value' : 'Subtotal'} value={fmt(sale.subtotal)} />
+              {Number(sale.gst_amount) > 0 ? (() => {
+                const { cgst, sgst } = splitCgstSgst(sale.gst_amount);
+                return (
+                  <>
+                    <Row label="CGST" value={fmt(cgst)} />
+                    <Row label="SGST" value={fmt(sgst)} />
+                  </>
+                );
+              })() : (
+                <Row label="GST" value={fmt(0)} />
+              )}
               {Number(sale.discount_amount) > 0 && (
                 <Row label="Discount" value={'− ' + fmt(sale.discount_amount)} color="success.main" />
               )}

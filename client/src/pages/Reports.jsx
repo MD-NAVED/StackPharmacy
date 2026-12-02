@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, TextField, Button, Grid, Avatar, Divider, Skeleton,
   Chip, Snackbar, Alert, useMediaQuery, CircularProgress, Stack,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, Tab,
 } from '@mui/material';
 import IndianRupeeIcon from '@mui/icons-material/CurrencyRupee';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
@@ -17,6 +18,7 @@ import { tierAllows, userTier } from '../tiers';
 import { useNavigate } from 'react-router-dom';
 import BillDetailDialog, { statusChip } from '../components/BillDetailDialog';
 import { fmt, fmtDateTime, daysAgoStr, todayStr } from '../utils';
+import { splitCgstSgst, round2 } from '../utils/gst';
 
 function SummaryCard({ icon, title, value, color, hint }) {
   return (
@@ -43,6 +45,7 @@ export default function Reports() {
   const [openBillId, setOpenBillId] = useState(null);
   const [snack, setSnack] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [gstrTab, setGstrTab] = useState(0);
 
   const load = () => {
     const path = `/api/reports/sales?from=${applied.from}&to=${applied.to}`;
@@ -68,17 +71,27 @@ export default function Reports() {
   useEffect(load, [applied]);
   useEffect(() => { api('/api/settings').then(setSettings).catch(() => {}); }, []);
 
+  const csvCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const triggerCsvDownload = (filename, lines) => {
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const exportCsv = () => {
     if (!data?.sales?.length) return;
-    const csvCell = (val) => {
-      const s = String(val ?? '').replace(/"/g, '""');
-      return `"${s}"`;
-    };
-    const headers = ['Invoice No', 'Date', 'Customer', 'Payment Mode', 'Served By', 'Items', 'Subtotal', 'GST', 'Discount', 'Total', 'Status'];
+    const headers = ['Invoice No', 'Date', 'Customer', 'Payment Mode', 'Served By', 'Items', 'Taxable Value', 'CGST', 'SGST', 'Total GST', 'Discount', 'Total', 'Status'];
     const lines = [
       headers.map(csvCell).join(','),
-      ...data.sales.map((s) =>
-        [
+      ...data.sales.map((s) => {
+        const { cgst, sgst } = splitCgstSgst(s.gst_amount || 0);
+        return [
           s.invoice_number,
           s.created_at,
           s.customer_name || 'Walk-in',
@@ -86,24 +99,65 @@ export default function Reports() {
           s.served_by,
           s.item_count,
           Number(s.subtotal || 0).toFixed(2),
+          cgst.toFixed(2),
+          sgst.toFixed(2),
           Number(s.gst_amount || 0).toFixed(2),
           Number(s.discount_amount || 0).toFixed(2),
           Number(s.total || 0).toFixed(2),
           s.status || 'completed',
         ]
           .map(csvCell)
-          .join(',')
-      ),
+          .join(',');
+      }),
     ];
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `StackPharmacy_Sales_${applied.from}_to_${applied.to}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    triggerCsvDownload(`StackPharmacy_Sales_${applied.from}_to_${applied.to}.csv`, lines);
+  };
+
+  const exportGstr1Csv = () => {
+    const slabs = data?.gstSummary || [];
+    const hsns = data?.hsnSummary || [];
+    if (!slabs.length && !hsns.length) return;
+    const rowLine = (cols) => cols.map(csvCell).join(',');
+    const lines = [
+      rowLine(['Store', settings?.store_name || 'StackPharmacy', 'GSTIN', settings?.gst_number || 'Unregistered', 'Period', `${applied.from} to ${applied.to}`]),
+      rowLine([]),
+      rowLine(['GSTR-1 RATE-WISE SUMMARY (EXCLUDING CANCELLED & RETURNS)']),
+      rowLine(['GST Slab %', 'Bills', 'Units', 'Taxable Value', 'CGST', 'SGST', 'Total Tax', 'Invoice Value']),
+      ...slabs.map((r) => rowLine([
+        `${r.gst_rate}%`,
+        r.bills,
+        r.units,
+        Number(r.taxable_value).toFixed(2),
+        Number(r.cgst).toFixed(2),
+        Number(r.sgst).toFixed(2),
+        Number(r.gst_amount).toFixed(2),
+        Number(r.total_value).toFixed(2),
+      ])),
+      rowLine([
+        'TOTAL',
+        '',
+        slabs.reduce((a, b) => a + b.units, 0),
+        round2(slabs.reduce((a, b) => a + b.taxable_value, 0)).toFixed(2),
+        round2(slabs.reduce((a, b) => a + b.cgst, 0)).toFixed(2),
+        round2(slabs.reduce((a, b) => a + b.sgst, 0)).toFixed(2),
+        round2(slabs.reduce((a, b) => a + b.gst_amount, 0)).toFixed(2),
+        round2(slabs.reduce((a, b) => a + b.total_value, 0)).toFixed(2),
+      ]),
+      rowLine([]),
+      rowLine(['GSTR-1 HSN-WISE SUMMARY (TABLE 12)']),
+      rowLine(['HSN Code', 'GST %', 'Units', 'Taxable Value', 'CGST', 'SGST', 'Total Tax', 'Invoice Value']),
+      ...hsns.map((h) => rowLine([
+        h.hsn_code,
+        `${h.gst_rate}%`,
+        h.units,
+        Number(h.taxable_value).toFixed(2),
+        Number(h.cgst).toFixed(2),
+        Number(h.sgst).toFixed(2),
+        Number(h.gst_amount).toFixed(2),
+        Number(h.total_value).toFixed(2),
+      ])),
+    ];
+    triggerCsvDownload(`StackPharmacy_GSTR1_${applied.from}_to_${applied.to}.csv`, lines);
   };
 
   const { user } = useAuth();
@@ -260,6 +314,131 @@ export default function Reports() {
               </Stack>
             )}
           </Paper>
+
+          {/* GSTR-1 Rate-wise & HSN-wise Tax Summary */}
+          {Array.isArray(data.gstSummary) && data.gstSummary.length > 0 && (
+            <Paper sx={{ p: { xs: 2, md: 2.5 }, mb: 3 }}>
+              <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap', mb: 1.5 }}>
+                <Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Typography variant="h6" sx={{ fontSize: 17, fontWeight: 700 }}>
+                      GSTR-1 Tax &amp; HSN Summary
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={settings?.gst_number ? `GSTIN: ${settings.gst_number}` : (settings?.gst_enabled ? 'GST Enabled' : 'GST Off / Exempt')}
+                      color={settings?.gst_number ? 'primary' : 'default'}
+                      variant="outlined"
+                      sx={{ fontWeight: 700, fontSize: '0.72rem' }}
+                    />
+                  </Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Slab-wise tax &amp; HSN summary for CA filing (net of returns &amp; cancelled bills).
+                  </Typography>
+                </Box>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<DownloadIcon />}
+                  onClick={exportGstr1Csv}
+                  sx={{ whiteSpace: 'nowrap' }}
+                >
+                  Export GSTR-1 CSV
+                </Button>
+              </Box>
+
+              <Tabs value={gstrTab} onChange={(_, v) => setGstrTab(v)} sx={{ borderBottom: '1px solid #e2e8f0', mb: 1.5, minHeight: 36 }}>
+                <Tab label="Rate-wise (GSTR-1)" sx={{ minHeight: 36, py: 0.75, textTransform: 'none', fontWeight: 700 }} />
+                <Tab label={`HSN Summary (${(data.hsnSummary || []).length})`} sx={{ minHeight: 36, py: 0.75, textTransform: 'none', fontWeight: 700 }} />
+              </Tabs>
+
+              {gstrTab === 0 ? (
+                <TableContainer sx={{ overflowX: 'auto' }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell><b>Tax Slab</b></TableCell>
+                        <TableCell align="right"><b>Bills</b></TableCell>
+                        <TableCell align="right"><b>Units</b></TableCell>
+                        <TableCell align="right"><b>Taxable</b></TableCell>
+                        <TableCell align="right"><b>CGST</b></TableCell>
+                        <TableCell align="right"><b>SGST</b></TableCell>
+                        <TableCell align="right"><b>Total Tax</b></TableCell>
+                        <TableCell align="right"><b>Invoice Value</b></TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {data.gstSummary.map((r) => (
+                        <TableRow key={r.gst_rate}>
+                          <TableCell sx={{ fontWeight: 700 }}>
+                            {Number(r.gst_rate) === 0 ? '0% (Exempt / Non-GST)' : `${r.gst_rate}% GST`}
+                          </TableCell>
+                          <TableCell align="right">{r.bills}</TableCell>
+                          <TableCell align="right">{r.units}</TableCell>
+                          <TableCell align="right">{fmt(r.taxable_value)}</TableCell>
+                          <TableCell align="right">{fmt(r.cgst)}</TableCell>
+                          <TableCell align="right">{fmt(r.sgst)}</TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 600 }}>{fmt(r.gst_amount)}</TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 700 }}>{fmt(r.total_value)}</TableCell>
+                        </TableRow>
+                      ))}
+                      <TableRow sx={{ bgcolor: '#f0fdfa' }}>
+                        <TableCell sx={{ fontWeight: 800 }}>TOTAL</TableCell>
+                        <TableCell align="right" />
+                        <TableCell align="right" sx={{ fontWeight: 800 }}>
+                          {data.gstSummary.reduce((a, b) => a + b.units, 0)}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 800 }}>
+                          {fmt(round2(data.gstSummary.reduce((a, b) => a + b.taxable_value, 0)))}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 800 }}>
+                          {fmt(round2(data.gstSummary.reduce((a, b) => a + b.cgst, 0)))}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 800 }}>
+                          {fmt(round2(data.gstSummary.reduce((a, b) => a + b.sgst, 0)))}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 800, color: 'primary.dark' }}>
+                          {fmt(round2(data.gstSummary.reduce((a, b) => a + b.gst_amount, 0)))}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 800, color: 'primary.dark' }}>
+                          {fmt(round2(data.gstSummary.reduce((a, b) => a + b.total_value, 0)))}
+                        </TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              ) : (
+                <TableContainer sx={{ overflowX: 'auto' }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell><b>HSN Code</b></TableCell>
+                        <TableCell align="right"><b>GST %</b></TableCell>
+                        <TableCell align="right"><b>Units</b></TableCell>
+                        <TableCell align="right"><b>Taxable</b></TableCell>
+                        <TableCell align="right"><b>CGST</b></TableCell>
+                        <TableCell align="right"><b>SGST</b></TableCell>
+                        <TableCell align="right"><b>Total Value</b></TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(data.hsnSummary || []).map((h, idx) => (
+                        <TableRow key={`${h.hsn_code}-${h.gst_rate}-${idx}`}>
+                          <TableCell sx={{ fontWeight: 700 }}>{h.hsn_code}</TableCell>
+                          <TableCell align="right">{h.gst_rate}%</TableCell>
+                          <TableCell align="right">{h.units}</TableCell>
+                          <TableCell align="right">{fmt(h.taxable_value)}</TableCell>
+                          <TableCell align="right">{fmt(h.cgst)}</TableCell>
+                          <TableCell align="right">{fmt(h.sgst)}</TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 700 }}>{fmt(h.total_value)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+            </Paper>
+          )}
 
           {(data.summary?.bills === 0 && (data.cancelled?.count || 0) === 0 && (data.writeoffs?.count || 0) === 0) ? (
             <Paper sx={{ p: { xs: 3, md: 5 }, textAlign: 'center', borderRadius: 2, bgcolor: '#fafbfb', border: '1px dashed #cfd8dc' }}>

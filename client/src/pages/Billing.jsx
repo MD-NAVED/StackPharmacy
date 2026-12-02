@@ -19,6 +19,7 @@ import FlashOnIcon from '@mui/icons-material/FlashOn';
 import { api, getCachedData } from '../api';
 import { printInvoice } from '../printInvoice';
 import { fmt, fmtDate } from '../utils';
+import { computeSaleLine, splitCgstSgst, round2 } from '../utils/gst';
 import { buildWhatsAppLink } from '../utils/whatsapp';
 
 const digitsOnly = (s) => String(s || '').replace(/\D/g, '');
@@ -160,24 +161,37 @@ export default function Billing() {
     if (existing) {
       setCart(cart.map((c) => (c.id === med.id ? { ...c, qty: c.qty + 1 } : c)));
     } else {
-      setCart([...cart, { id: med.id, name: med.name, company: med.company, shelf: med.shelf, price: med.sell_price, gst_rate: med.gst_rate, stock: med.stock, qty: 1, logo_url: med.logo_url }]);
+      setCart([...cart, { id: med.id, name: med.name, company: med.company, shelf: med.shelf, price: med.sell_price, gst_rate: med.gst_rate, hsn_code: med.hsn_code || '', stock: med.stock, qty: 1, logo_url: med.logo_url }]);
     }
   };
 
   const gstOn = !!settings?.gst_enabled;
+  const gstInclusive = settings?.gst_inclusive === undefined ? true : !!Number(settings.gst_inclusive);
 
   const totals = useMemo(() => {
-    const subtotal = cart.reduce((s, c) => s + c.qty * c.price, 0);
-    const gst = gstOn ? cart.reduce((s, c) => s + (c.qty * c.price * c.gst_rate) / 100, 0) : 0;
-    const gross = subtotal + gst;
+    let subtotal = 0;
+    let gst = 0;
+    for (const c of cart) {
+      const calc = computeSaleLine({
+        catalogPrice: c.price,
+        qty: c.qty,
+        gstRate: c.gst_rate,
+        gstEnabled: gstOn,
+        gstInclusive,
+      });
+      subtotal = round2(subtotal + calc.lineTaxable);
+      gst = round2(gst + calc.lineGst);
+    }
+    const gross = round2(subtotal + gst);
+    const { cgst, sgst } = splitCgstSgst(gst);
     const rawNum = Math.max(0, Number(discountVal) || 0);
     const discRaw = discountType === 'pct'
       ? (gross * Math.min(100, rawNum)) / 100
       : rawNum;
-    const discount = Math.min(gross, Math.round(discRaw * 100) / 100);
-    const total = Math.max(0, Math.round((gross - discount) * 100) / 100);
-    return { subtotal, gst, discount, total };
-  }, [cart, gstOn, discountType, discountVal]);
+    const discount = Math.min(gross, round2(discRaw));
+    const total = Math.max(0, round2(gross - discount));
+    return { subtotal, gst, cgst, sgst, discount, total };
+  }, [cart, gstOn, gstInclusive, discountType, discountVal]);
 
   // While udhaar is ticked, the pending amount tracks the bill total until
   // the counter staff edits it (part-payment: they type the lesser amount).
@@ -196,7 +210,7 @@ export default function Billing() {
     if (existing) {
       setCart(cart.map((c) => (c.id === selected.id ? { ...c, qty: c.qty + Number(qty) } : c)));
     } else {
-      setCart([...cart, { id: selected.id, name: selected.name, company: selected.company, shelf: selected.shelf, price: selected.sell_price, gst_rate: selected.gst_rate, stock: selected.stock, qty: Number(qty), logo_url: selected.logo_url }]);
+      setCart([...cart, { id: selected.id, name: selected.name, company: selected.company, shelf: selected.shelf, price: selected.sell_price, gst_rate: selected.gst_rate, hsn_code: selected.hsn_code || '', stock: selected.stock, qty: Number(qty), logo_url: selected.logo_url }]);
     }
     setSelected(null);
     setQty(1);
@@ -274,7 +288,7 @@ export default function Billing() {
 
       <Box sx={{ display: 'flex', gap: { xs: 2, md: 3 }, flexDirection: { xs: 'column', md: 'row' }, alignItems: 'flex-start' }}>
         {/* LEFT: search + cart */}
-        <Paper sx={{ p: { xs: 2, md: 3 }, flexGrow: 1, width: '100%' }}>
+        <Paper sx={{ p: { xs: 2, md: 3 }, flexGrow: 1, minWidth: 0, width: '100%' }}>
           <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
             {medsLoading && medicines.length === 0 ? (
               <Skeleton variant="rounded" height={40} sx={{ flexGrow: 1, minWidth: { xs: '100%', sm: 260 } }} animation="wave" />
@@ -393,7 +407,15 @@ export default function Billing() {
                   Cart is empty — search a medicine above to start a bill 🧾
                 </Typography>
               )}
-              {cart.map((c) => (
+              {cart.map((c) => {
+                const lineCalc = computeSaleLine({
+                  catalogPrice: c.price,
+                  qty: c.qty,
+                  gstRate: c.gst_rate,
+                  gstEnabled: gstOn,
+                  gstInclusive,
+                });
+                return (
                 <Paper key={c.id} variant="outlined" className="cart-row-enter" sx={{ p: 1.2, mb: 1, bgcolor: '#fafbfb', borderRadius: 2 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flexGrow: 1 }}>
@@ -403,13 +425,13 @@ export default function Billing() {
                           {c.name}
                         </Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: 11 }}>
-                          {c.company} · {fmt(c.price)} {gstOn ? `(+${c.gst_rate}% GST)` : ''}
+                          {c.company} · {gstOn && gstInclusive ? `MRP ${fmt(c.price)} (incl. ${c.gst_rate}% GST)` : `${fmt(c.price)}${gstOn ? ` (+${c.gst_rate}% GST)` : ''}`}
                         </Typography>
                       </Box>
                     </Box>
                     <Box sx={{ textAlign: 'right', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       <Typography sx={{ fontWeight: 800, fontSize: 14, color: 'text.primary' }}>
-                        {fmt(c.qty * c.price * (gstOn ? 1 + c.gst_rate / 100 : 1))}
+                        {fmt(lineCalc.lineGross)}
                       </Typography>
                       <IconButton size="small" color="error" onClick={() => setCart(cart.filter((x) => x.id !== c.id))} sx={{ p: 0.4 }}>
                         <DeleteIcon sx={{ fontSize: 18 }} />
@@ -452,7 +474,8 @@ export default function Billing() {
                     </Box>
                   </Box>
                 </Paper>
-              ))}
+                );
+              })}
             </Box>
           ) : (
             <TableContainer sx={{ mt: 2 }}>
@@ -461,7 +484,7 @@ export default function Billing() {
                   <TableRow>
                     <TableCell>Medicine</TableCell>
                     <TableCell align="center">Qty</TableCell>
-                    <TableCell align="right">Price</TableCell>
+                    <TableCell align="right">{gstOn && gstInclusive ? 'MRP' : 'Price'}</TableCell>
                     {gstOn && <TableCell align="right">GST</TableCell>}
                     <TableCell align="right">Total</TableCell>
                     <TableCell />
@@ -471,7 +494,15 @@ export default function Billing() {
                   {cart.length === 0 && (
                     <TableRow><TableCell colSpan={6}><Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Cart is empty — search a medicine above to start a bill 🧾</Typography></TableCell></TableRow>
                   )}
-                  {cart.map((c) => (
+                  {cart.map((c) => {
+                    const lineCalc = computeSaleLine({
+                      catalogPrice: c.price,
+                      qty: c.qty,
+                      gstRate: c.gst_rate,
+                      gstEnabled: gstOn,
+                      gstInclusive,
+                    });
+                    return (
                     <TableRow key={c.id}>
                       <TableCell>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
@@ -479,7 +510,7 @@ export default function Billing() {
                           <Box sx={{ minWidth: 0 }}>
                             <Typography sx={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</Typography>
                             <Typography variant="caption" color="text.secondary" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {c.company}{c.shelf ? ` · Shelf ${c.shelf}` : ''} · stock {c.stock}
+                              {c.company}{c.shelf ? ` · Shelf ${c.shelf}` : ''}{c.hsn_code ? ` · HSN ${c.hsn_code}` : ''} · stock {c.stock}
                             </Typography>
                           </Box>
                         </Box>
@@ -494,12 +525,13 @@ export default function Billing() {
                       </TableCell>
                       <TableCell align="right">{fmt(c.price)}</TableCell>
                       {gstOn && <TableCell align="right">{c.gst_rate}%</TableCell>}
-                      <TableCell align="right" sx={{ fontWeight: 700 }}>{fmt(c.qty * c.price * (gstOn ? 1 + c.gst_rate / 100 : 1))}</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 700 }}>{fmt(lineCalc.lineGross)}</TableCell>
                       <TableCell padding="checkbox">
                         <IconButton size="small" color="error" onClick={() => setCart(cart.filter((x) => x.id !== c.id))}><DeleteIcon fontSize="small" /></IconButton>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -507,7 +539,7 @@ export default function Billing() {
         </Paper>
 
         {/* RIGHT: summary */}
-        <Paper id="bill-summary-card" sx={{ p: { xs: 2, md: 3 }, width: { xs: '100%', md: 330 }, position: { xs: 'static', md: 'sticky' }, top: 90 }}>
+        <Paper id="bill-summary-card" sx={{ p: { xs: 2, md: 3 }, width: { xs: '100%', md: 320 }, flexShrink: 0, position: { xs: 'static', md: 'sticky' }, top: 90 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h6">Bill Summary</Typography>
             {cart.length > 0 && (
@@ -611,13 +643,29 @@ export default function Billing() {
             <Typography>{cart.reduce((s, c) => s + c.qty, 0)}</Typography>
           </Box>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
-            <Typography color="text.secondary">Subtotal</Typography>
+            <Typography color="text.secondary">{gstOn ? 'Taxable Value' : 'Subtotal'}</Typography>
             <Typography>{fmt(totals.subtotal)}</Typography>
           </Box>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
-            <Typography color="text.secondary">GST {gstOn ? '' : '(off)'}</Typography>
-            <Typography>{fmt(totals.gst)}</Typography>
-          </Box>
+          {gstOn ? (
+            <>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
+                <Typography color="text.secondary">CGST</Typography>
+                <Typography>{fmt(totals.cgst)}</Typography>
+              </Box>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
+                <Typography color="text.secondary">SGST</Typography>
+                <Typography>{fmt(totals.sgst)}</Typography>
+              </Box>
+              <Typography variant="caption" color="primary.dark" sx={{ display: 'block', pb: 0.5, fontWeight: 600 }}>
+                {gstInclusive ? 'Prices include GST (MRP split)' : 'Tax-exclusive: GST added on price'}
+              </Typography>
+            </>
+          ) : (
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
+              <Typography color="text.secondary">GST (off)</Typography>
+              <Typography>{fmt(totals.gst)}</Typography>
+            </Box>
+          )}
           {totals.discount > 0 && (
             <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.7 }}>
               <Typography color="success.main">Discount</Typography>
@@ -723,6 +771,14 @@ export default function Billing() {
                 )}
               </Stack>
               <Typography variant="h4" color="success.main" sx={{ fontWeight: 800, my: 1.5 }}>{fmt(invoice.sale.total)}</Typography>
+              {Number(invoice.sale.gst_amount) > 0 && (() => {
+                const split = splitCgstSgst(invoice.sale.gst_amount);
+                return (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1, fontWeight: 600 }}>
+                    Taxable: {fmt(invoice.sale.subtotal)} · CGST: {fmt(split.cgst)} · SGST: {fmt(split.sgst)}
+                  </Typography>
+                );
+              })()}
               <Typography variant="caption" color="text.secondary">
                 Stock has been automatically reduced (FEFO — soonest expiry first).<br />
                 Latest expiry sold: {fmtDate(invoice.items.map((i) => i.expiry_date).sort()[0])}

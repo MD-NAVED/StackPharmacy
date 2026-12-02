@@ -5,6 +5,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import BrandMark from '../components/BrandMark';
 import { api } from '../api';
 import { fmt, fmtDate } from '../utils';
+import { splitCgstSgst } from '../utils/gst';
 
 /**
  * Public, read-only invoice page. Opened by the customer from the WhatsApp
@@ -41,8 +42,14 @@ export default function InvoiceView() {
   const { sale, items, store } = data;
   const gstRows = {};
   items.forEach((it) => {
-    const key = it.gst_rate;
-    gstRows[key] = (gstRows[key] || 0) + (it.line_total * it.gst_rate) / 100;
+    const rate = Number(it.gst_rate || 0);
+    if (rate > 0) {
+      gstRows[rate] = (gstRows[rate] || 0) + (Number(it.line_total || 0) * rate) / 100;
+    }
+  });
+  const gstSlabs = Object.entries(gstRows).map(([rate, amt]) => {
+    const { cgst, sgst } = splitCgstSgst(amt);
+    return { rate: Number(rate), halfRate: Number(rate) / 2, cgst, sgst };
   });
 
   return (
@@ -90,7 +97,9 @@ export default function InvoiceView() {
               <tr key={i} style={{ borderBottom: '1px solid #eee' }}>
                 <td style={{ padding: '6px 4px' }}>
                   {it.medicine_name}
-                  <div style={{ fontSize: 11, color: '#777' }}>{it.company} · {it.batch_number}</div>
+                  <div style={{ fontSize: 11, color: '#777' }}>
+                    {[it.company, it.hsn_code ? `HSN ${it.hsn_code}` : '', it.batch_number, Number(it.gst_rate) > 0 ? `GST ${it.gst_rate}%` : ''].filter(Boolean).join(' · ')}
+                  </div>
                 </td>
                 <td style={{ padding: '6px 4px', textAlign: 'center' }}>{it.quantity}</td>
                 <td style={{ padding: '6px 4px', textAlign: 'right' }}>{fmt(it.unit_price)}</td>
@@ -101,9 +110,12 @@ export default function InvoiceView() {
         </table>
 
         <Box sx={{ borderTop: '1px solid #ddd', pt: 1.5 }}>
-          <Row label="Subtotal" value={fmt(sale.subtotal)} />
-          {Object.entries(gstRows).map(([rate, amt]) => (
-            <Row key={rate} label={`GST @ ${rate}%`} value={fmt(amt)} />
+          <Row label={Number(sale.gst_amount) > 0 ? 'Taxable Value' : 'Subtotal'} value={fmt(sale.subtotal)} />
+          {gstSlabs.map((slab) => (
+            <Box key={slab.rate}>
+              <Row label={`CGST @ ${slab.halfRate}%`} value={fmt(slab.cgst)} />
+              <Row label={`SGST @ ${slab.halfRate}%`} value={fmt(slab.sgst)} />
+            </Box>
           ))}
           {Number(sale.discount_amount) > 0 && (
             <Row label="Discount" value={'− ' + fmt(sale.discount_amount)} />

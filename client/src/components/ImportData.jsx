@@ -24,6 +24,7 @@ const FIELDS = [
   { key: 'type', label: 'Type (Tablet/Syrup…)', patterns: ['type', 'form', 'packing', 'pack', 'category', 'segment'] },
   { key: 'shelf', label: 'Shelf / Rack', patterns: ['shelf', 'rack', 'location', 'shelfno', 'rackno', 'godown', 'place'] },
   { key: 'gst_rate', label: 'GST %', patterns: ['gst', 'gstpercent', 'gstrate', 'tax', 'taxpercent', 'vat'] },
+  { key: 'hsn_code', label: 'HSN Code', patterns: ['hsn', 'hsncode', 'hsnsac', 'sac', 'hsncd'] },
   { key: 'buy_price', label: 'Buy Price / PTR', patterns: ['ptr', 'purchaseprice', 'purchaserate', 'buyprice', 'buyrate', 'tradeprice', 'cost', 'costprice', 'pprice', 'purchrate', 'purrate', 'prate'] },
   { key: 'sell_price', label: 'Sell Price / MRP', patterns: ['mrp', 'sellprice', 'sellingprice', 'saleprice', 'retailprice', 'retail', 'price', 'rprice'] },
   { key: 'batch_no', label: 'Batch No', patterns: ['batch', 'batchno', 'batchnumber', 'batchid', 'bno'] },
@@ -101,14 +102,14 @@ function buildRows(parsed, mapping) {
       return {
         i: raw.i,
         name: get('name'), company: get('company'), type: get('type'), shelf: get('shelf'),
-        gst_rate: get('gst_rate'), buy_price: get('buy_price'), sell_price: get('sell_price'),
+        gst_rate: get('gst_rate'), hsn_code: get('hsn_code'), buy_price: get('buy_price'), sell_price: get('sell_price'),
         batch_no: get('batch_no'), expiry_date: get('expiry_date'), quantity: get('quantity'),
       };
     })
     .filter((r) => {
       // FIX 3: Silent Empty-Row Guard — ignore rows where all cells are empty
       return Boolean(
-        r.name || r.company || r.type || r.shelf || r.gst_rate ||
+        r.name || r.company || r.type || r.shelf || r.gst_rate || r.hsn_code ||
         r.buy_price || r.sell_price || r.batch_no || r.expiry_date || r.quantity
       );
     });
@@ -242,9 +243,9 @@ export default function ImportData({ onImported }) {
             <Button
               startIcon={<DownloadIcon />}
               onClick={() => downloadCsv('StackPharmacy-Import-Template.csv', [
-                ['Item Name', 'Company', 'Type', 'Shelf', 'GST %', 'Buy Price', 'MRP', 'Batch No', 'Expiry Date', 'Stock Qty'],
-                ['Dolo 650mg', 'Micro Labs', 'Tablet', 'A1', '12', '1.30', '2.00', 'DL2451', '12/2027', '500'],
-                ['Ascoril LS Syrup', 'Glenmark', 'Syrup', 'B1', '12', '98.00', '125.00', 'AS118', '05/2026', '24'],
+                ['Item Name', 'Company', 'Type', 'Shelf', 'GST %', 'HSN', 'Buy Price', 'MRP', 'Batch No', 'Expiry Date', 'Stock Qty'],
+                ['Dolo 650mg', 'Micro Labs', 'Tablet', 'A1', '12', '3004', '1.30', '2.00', 'DL2451', '12/2027', '500'],
+                ['Ascoril LS Syrup', 'Glenmark', 'Syrup', 'B1', '12', '3004', '98.00', '125.00', 'AS118', '05/2026', '24'],
               ])}
             >
               Download sample template

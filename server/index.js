@@ -204,6 +204,35 @@ app.post('/api/cron/cleanup', async (req, res, next) => {
 
 // Route params used as ids are converted to numbers before touching the db.
 const asId = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; };
+const cleanHsn = (v) => String(v || '').trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 12);
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const round4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
+function splitCgstSgst(gstAmount) {
+  const g = round2(gstAmount);
+  const cgst = round2(g / 2);
+  const sgst = round2(g - cgst);
+  return { cgst, sgst };
+}
+function computeSaleLine({ catalogPrice, qty, gstRate, gstEnabled, gstInclusive }) {
+  const q = Number(qty) || 0;
+  const price = Number(catalogPrice) || 0;
+  const rate = gstEnabled ? Math.max(0, Number(gstRate) || 0) : 0;
+  if (!gstEnabled || rate <= 0 || q <= 0) {
+    const lineTaxable = round2(q * price);
+    return { unitPrice: round4(price), appliedRate: rate, lineTaxable, lineGst: 0, lineGross: lineTaxable };
+  }
+  if (gstInclusive) {
+    const lineGross = round2(q * price);
+    const lineTaxable = round2(lineGross / (1 + rate / 100));
+    const lineGst = round2(lineGross - lineTaxable);
+    const unitPrice = round4(lineTaxable / q);
+    return { unitPrice, appliedRate: rate, lineTaxable, lineGst, lineGross };
+  }
+  const lineTaxable = round2(q * price);
+  const lineGst = round2((lineTaxable * rate) / 100);
+  const lineGross = round2(lineTaxable + lineGst);
+  return { unitPrice: round4(price), appliedRate: rate, lineTaxable, lineGst, lineGross };
+}
 
 // Normalize a company/brand name for matching: lowercase, & -> space, keep
 // only a-z0-9, collapse spaces to dashes. Used everywhere a medicine's company
@@ -396,6 +425,12 @@ function ensureSchema() {
       await pool.query("ALTER TABLE medicines ADD COLUMN IF NOT EXISTS salt VARCHAR(255) NOT NULL DEFAULT ''");
       await pool.query("ALTER TABLE medicines ADD COLUMN IF NOT EXISTS barcode VARCHAR(100) NOT NULL DEFAULT ''");
       await pool.query('CREATE INDEX IF NOT EXISTS idx_medicines_store_barcode ON medicines(store_id, barcode)');
+      // India GST upgrades: MRP tax-inclusive mode + HSN codes + 4-decimal taxable rate precision
+      await pool.query('ALTER TABLE settings ADD COLUMN IF NOT EXISTS gst_inclusive INTEGER NOT NULL DEFAULT 1');
+      await pool.query("ALTER TABLE medicines ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(20) NOT NULL DEFAULT ''");
+      await pool.query("ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(20) NOT NULL DEFAULT ''");
+      try { await pool.query('ALTER TABLE sale_items ALTER COLUMN unit_price TYPE NUMERIC(12, 4)'); } catch { /* already widened */ }
+      try { await pool.query('ALTER TABLE sale_return_items ALTER COLUMN unit_price TYPE NUMERIC(12, 4)'); } catch { /* already widened */ }
     })().catch((e) => { schemaReadyPromise = null; throw e; });
   }
   return schemaReadyPromise;
@@ -553,8 +588,8 @@ app.post('/api/auth/signup', async (req, res, next) => {
 
     // 2. Give the store its own settings row (bill header uses it).
     await pool.query(
-      `INSERT INTO settings (id, store_id, store_name, store_address, phone, license_number, gst_enabled, gst_number, currency)
-       VALUES ($1, $1, $2, '', $3, '', 0, '', '₹')`,
+      `INSERT INTO settings (id, store_id, store_name, store_address, phone, license_number, gst_enabled, gst_inclusive, gst_number, currency)
+       VALUES ($1, $1, $2, '', $3, '', 0, 1, '', '₹')`,
       [tid, String(store_name).trim(), String(phone || '').trim()]
     );
 
@@ -675,7 +710,7 @@ app.get('/api/medicines', requireAuth, async (req, res, next) => {
     const q = String(req.query.q || '').trim();
     const like = '%' + q + '%';
     const { rows } = await pool.query(
-      'SELECT m.id, m.name, m.company, m.type, m.shelf, m.salt, m.barcode, m.buy_price::float8 AS buy_price, m.sell_price::float8 AS sell_price, m.gst_rate::float8 AS gst_rate, m.low_stock_threshold, m.logo_url, COALESCE(SUM(b.quantity), 0)::int AS stock, MIN(CASE WHEN b.quantity > 0 THEN b.expiry_date END) AS nearest_expiry FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $2 AND m.active = 1 AND (m.name ILIKE $1 OR m.company ILIKE $1 OR m.salt ILIKE $1 OR m.barcode ILIKE $1) GROUP BY m.id ORDER BY m.name LIMIT 500',
+      'SELECT m.id, m.name, m.company, m.type, m.shelf, m.salt, m.barcode, m.hsn_code, m.buy_price::float8 AS buy_price, m.sell_price::float8 AS sell_price, m.gst_rate::float8 AS gst_rate, m.low_stock_threshold, m.logo_url, COALESCE(SUM(b.quantity), 0)::int AS stock, MIN(CASE WHEN b.quantity > 0 THEN b.expiry_date END) AS nearest_expiry FROM medicines m LEFT JOIN batches b ON b.medicine_id = m.id WHERE m.store_id = $2 AND m.active = 1 AND (m.name ILIKE $1 OR m.company ILIKE $1 OR m.salt ILIKE $1 OR m.barcode ILIKE $1 OR m.hsn_code ILIKE $1) GROUP BY m.id ORDER BY m.name LIMIT 500',
       [like, req.storeId]
     );
     res.json(rows);
@@ -767,7 +802,7 @@ app.delete('/api/medicines/:id', requireAuth, requireOwner, async (req, res, nex
 
 app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => {
   try {
-    const { name, company, type, shelf, salt, barcode, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url } = req.body || {};
+    const { name, company, type, shelf, salt, barcode, hsn_code, hsn, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url } = req.body || {};
     if (!name?.trim() || !company?.trim()) return bad(res, 400, 'Medicine name and company are required');
     if (Number(sell_price) <= 0) return bad(res, 400, 'Sell price must be greater than 0');
 
@@ -775,6 +810,7 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
     const co = String(company).trim();
     const slt = String(salt || '').trim().slice(0, 255);
     const bar = String(barcode || '').trim().slice(0, 100);
+    const hsnVal = cleanHsn(hsn_code ?? hsn);
     const logo = String(logo_url || '').trim() || await resolveCompanyLogo(co);
 
     // A removed medicine keeps its row (sales history references it), so adding
@@ -789,17 +825,17 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
     }
     if (existing) {
       await pool.query(
-        'UPDATE medicines SET active = 1, type = $1, shelf = $2, buy_price = $3, sell_price = $4, gst_rate = $5, low_stock_threshold = $6, logo_url = $7, salt = $8, barcode = $9 WHERE id = $10',
+        'UPDATE medicines SET active = 1, type = $1, shelf = $2, buy_price = $3, sell_price = $4, gst_rate = $5, low_stock_threshold = $6, logo_url = $7, salt = $8, barcode = $9, hsn_code = $10 WHERE id = $11',
         [String(type || 'Tablet'), String(shelf || '').trim(), Number(buy_price) || 0, Number(sell_price) || 0,
-         Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, existing.id]
+         Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, hsnVal, existing.id]
       );
       return res.json({ id: existing.id, restored: true });
     }
 
     const r = await pool.query(
-      'INSERT INTO medicines (name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url, salt, barcode, store_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id',
+      'INSERT INTO medicines (name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url, salt, barcode, hsn_code, store_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id',
       [nm, co, String(type || 'Tablet'), String(shelf || '').trim(),
-       Number(buy_price) || 0, Number(sell_price) || 0, Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, req.storeId]
+       Number(buy_price) || 0, Number(sell_price) || 0, Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, hsnVal, req.storeId]
     );
     res.json({ id: r.rows[0].id });
   } catch (e) {
@@ -858,7 +894,7 @@ app.put('/api/medicines/:id', requireAuth, requireOwner, async (req, res, next) 
     }
 
     await pool.query(
-      'UPDATE medicines SET name=$1, company=$2, type=$3, shelf=$4, buy_price=$5, sell_price=$6, gst_rate=$7, low_stock_threshold=$8, logo_url=$9, salt=$10, barcode=$11 WHERE id=$12',
+      'UPDATE medicines SET name=$1, company=$2, type=$3, shelf=$4, buy_price=$5, sell_price=$6, gst_rate=$7, low_stock_threshold=$8, logo_url=$9, salt=$10, barcode=$11, hsn_code=$12 WHERE id=$13',
       [
         newName, newCompany, String(b.type ?? m.type),
         String(b.shelf ?? m.shelf).trim(), Number(b.buy_price ?? m.buy_price) || 0,
@@ -866,6 +902,7 @@ app.put('/api/medicines/:id', requireAuth, requireOwner, async (req, res, next) 
         Number(b.low_stock_threshold ?? m.low_stock_threshold) || 0, logo,
         String(b.salt ?? m.salt ?? '').trim().slice(0, 255),
         String(b.barcode ?? m.barcode ?? '').trim().slice(0, 100),
+        (b.hsn_code !== undefined || b.hsn !== undefined) ? cleanHsn(b.hsn_code ?? b.hsn) : (m.hsn_code || ''),
         m.id
       ]
     );
@@ -1420,6 +1457,7 @@ app.post('/api/sales', requireAuth, billingLimiter, async (req, res, next) => {
     const settings = (await pool.query('SELECT * FROM settings WHERE store_id = $1', [req.storeId])).rows[0]
       || (await pool.query('SELECT * FROM settings WHERE id = 1')).rows[0];
     const gstEnabled = !!settings?.gst_enabled;
+    const gstInclusive = settings?.gst_inclusive === undefined ? true : !!Number(settings.gst_inclusive);
     const custName = String(customer_name || '').trim();
     const custPhone = String(customer_phone || '').replace(/[^\d+]/g, '').slice(0, 20);
     const allowedModes = ['cash', 'upi', 'card', 'credit'];
@@ -1450,32 +1488,38 @@ app.post('/api/sales', requireAuth, billingLimiter, async (req, res, next) => {
           if (remaining <= 0) break;
           const take = Math.min(b.quantity, remaining);
           remaining -= take;
-          const lineTotal = take * m.sell_price;
-          const lineGst = gstEnabled ? (lineTotal * m.gst_rate) / 100 : 0;
-          subtotal += lineTotal;
-          gstAmount += lineGst;
+          const calc = computeSaleLine({
+            catalogPrice: m.sell_price,
+            qty: take,
+            gstRate: m.gst_rate,
+            gstEnabled,
+            gstInclusive,
+          });
+          subtotal = round2(subtotal + calc.lineTaxable);
+          gstAmount = round2(gstAmount + calc.lineGst);
+          const hsnCode = String(m.hsn_code || '').trim();
           await client.query('UPDATE batches SET quantity = quantity - $1 WHERE id = $2', [take, b.id]);
           await client.query(
-            'INSERT INTO sale_items (sale_id, medicine_id, batch_id, medicine_name, company, batch_number, expiry_date, quantity, unit_price, cost_price, gst_rate, line_total) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)',
+            'INSERT INTO sale_items (sale_id, medicine_id, batch_id, medicine_name, company, batch_number, expiry_date, quantity, unit_price, cost_price, gst_rate, hsn_code, line_total) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)',
             [saleId, m.id, b.id, m.name, m.company, b.batch_number, b.expiry_date,
-             take, m.sell_price, m.buy_price, gstEnabled ? m.gst_rate : 0, lineTotal]
+             take, calc.unitPrice, m.buy_price, calc.appliedRate, hsnCode, calc.lineTaxable]
           );
           outItems.push({ medicine_name: m.name, company: m.company, batch_number: b.batch_number,
-                          expiry_date: b.expiry_date, quantity: take, unit_price: Number(m.sell_price),
-                          gst_rate: gstEnabled ? Number(m.gst_rate) : 0, line_total: Number(lineTotal) });
+                          expiry_date: b.expiry_date, quantity: take, unit_price: calc.unitPrice,
+                          gst_rate: calc.appliedRate, hsn_code: hsnCode, line_total: calc.lineTaxable, line_gross: calc.lineGross });
         }
         if (remaining > 0) {
           const err = new Error('Insufficient stock of "' + m.name + ' - ' + m.company + '". Only ' + (Number(it.quantity) - remaining) + ' available.');
           err.status = 400; err.expose = true; throw err;
         }
       }
-      const grossTotal = subtotal + gstAmount;
+      const grossTotal = round2(subtotal + gstAmount);
       const pct = Number(discount_percent) || 0;
       const rawDisc = pct > 0
         ? (grossTotal * Math.min(100, Math.max(0, pct))) / 100
         : Math.max(0, Number(discount_amount) || 0);
-      const finalDiscount = Math.min(grossTotal, Math.round(rawDisc * 100) / 100);
-      const finalTotal = Math.max(0, Math.round((grossTotal - finalDiscount) * 100) / 100);
+      const finalDiscount = Math.min(grossTotal, round2(rawDisc));
+      const finalTotal = Math.max(0, round2(grossTotal - finalDiscount));
 
       await client.query(
         'UPDATE sales SET subtotal = $1, gst_amount = $2, discount_amount = $3, total = $4 WHERE id = $5',
@@ -1483,10 +1527,11 @@ app.post('/api/sales', requireAuth, billingLimiter, async (req, res, next) => {
       );
       return { saleId, invNo, subtotal, gstAmount, finalDiscount, finalTotal, outItems };
     });
+    const { cgst, sgst } = splitCgstSgst(result.gstAmount);
     res.json({
       sale: { id: result.saleId, invoice_number: result.invNo, customer_name: custName,
               customer_phone: custPhone, payment_mode: finalPaymentMode, discount_amount: result.finalDiscount,
-              subtotal: result.subtotal, gst_amount: result.gstAmount, total: result.finalTotal,
+              subtotal: result.subtotal, gst_amount: result.gstAmount, cgst, sgst, total: result.finalTotal,
               created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), served_by: req.user.name,
               share_token: invoiceToken(result.saleId) },
       items: result.outItems,
@@ -1530,7 +1575,7 @@ app.get('/api/sales/:id', requireAuth, async (req, res, next) => {
     if (!sale) return bad(res, 404, 'Bill not found');
 
     const items = (await pool.query(
-      'SELECT id, medicine_id, batch_id, medicine_name, company, batch_number, expiry_date, quantity, returned_qty, (quantity - returned_qty) AS returnable_qty, unit_price::float8 AS unit_price, gst_rate::float8 AS gst_rate, line_total::float8 AS line_total FROM sale_items WHERE sale_id = $1 ORDER BY id',
+      'SELECT id, medicine_id, batch_id, medicine_name, company, batch_number, expiry_date, quantity, returned_qty, (quantity - returned_qty) AS returnable_qty, unit_price::float8 AS unit_price, gst_rate::float8 AS gst_rate, hsn_code, line_total::float8 AS line_total FROM sale_items WHERE sale_id = $1 ORDER BY id',
       [sale.id]
     )).rows;
 
@@ -1577,7 +1622,7 @@ app.post('/api/sales/:id/cancel', requireAuth, async (req, res, next) => {
 
       for (const it of pending) {
         const qty = it.quantity - it.returned_qty;
-        const lineRefund = qty * it.unit_price * (1 + (it.gst_rate || 0) / 100);
+        const lineRefund = round2(qty * Number(it.unit_price) * (1 + (Number(it.gst_rate) || 0) / 100));
         refund += lineRefund;
         if (restock) {
           await client.query('UPDATE batches SET quantity = quantity + $1 WHERE id = $2', [qty, it.batch_id]);
@@ -1641,7 +1686,7 @@ app.post('/api/sales/:id/return', requireAuth, async (req, res, next) => {
       const rid = rr.rows[0].id;
 
       for (const { line, qty } of planned) {
-        const lineRefund = qty * line.unit_price * (1 + (line.gst_rate || 0) / 100);
+        const lineRefund = round2(qty * Number(line.unit_price) * (1 + (Number(line.gst_rate) || 0) / 100));
         refund += lineRefund;
         if (restock) {
           await client.query('UPDATE batches SET quantity = quantity + $1 WHERE id = $2', [qty, line.batch_id]);
@@ -1794,9 +1839,9 @@ app.get('/api/public/invoice/:id', async (req, res, next) => {
     )).rows[0];
     if (!sale || sale.status === 'cancelled') return bad(res, 404, 'Invoice not found');
 
-    const settings = (await pool.query('SELECT store_name, phone, store_address, gst_number FROM settings WHERE store_id = $1', [sale.store_id])).rows[0] || {};
+    const settings = (await pool.query('SELECT store_name, phone, store_address, gst_number, gst_inclusive FROM settings WHERE store_id = $1', [sale.store_id])).rows[0] || {};
     const items = (await pool.query(
-      'SELECT medicine_name, company, batch_number, expiry_date, quantity, unit_price::float8 AS unit_price, gst_rate::float8 AS gst_rate, line_total::float8 AS line_total FROM sale_items WHERE sale_id = $1 ORDER BY id',
+      'SELECT medicine_name, company, batch_number, expiry_date, quantity, unit_price::float8 AS unit_price, gst_rate::float8 AS gst_rate, hsn_code, line_total::float8 AS line_total FROM sale_items WHERE sale_id = $1 ORDER BY id',
       [id]
     )).rows;
 
@@ -1831,7 +1876,7 @@ app.get('/api/public/invoice/:id/pdf', publicPdfLimiter, async (req, res, next) 
 
     const settings = (await pool.query('SELECT store_name, phone, store_address, gst_number FROM settings WHERE store_id = $1', [sale.store_id])).rows[0] || {};
     const items = (await pool.query(
-      'SELECT medicine_name, company, batch_number, quantity, unit_price::float8 AS unit_price, gst_rate::float8 AS gst_rate, line_total::float8 AS line_total FROM sale_items WHERE sale_id = $1 ORDER BY id',
+      'SELECT medicine_name, company, batch_number, quantity, unit_price::float8 AS unit_price, gst_rate::float8 AS gst_rate, hsn_code, line_total::float8 AS line_total FROM sale_items WHERE sale_id = $1 ORDER BY id',
       [id]
     )).rows;
 
@@ -1876,7 +1921,7 @@ app.get('/api/public/invoice/:id/pdf', publicPdfLimiter, async (req, res, next) 
       doc.font('Helvetica').fontSize(10).fillColor('#000000');
       doc.text(it.medicine_name, colItem, yStart, { width: 270 });
       doc.font('Helvetica').fontSize(8).fillColor('#777777')
-        .text([it.company, it.batch_number].filter(Boolean).join(' | '), colItem, doc.y, { width: 270 });
+        .text([it.company, it.batch_number, it.hsn_code ? 'HSN ' + it.hsn_code : '', it.gst_rate > 0 ? 'GST ' + it.gst_rate + '%' : ''].filter(Boolean).join(' | '), colItem, doc.y, { width: 270 });
       const yEnd = doc.y;
       doc.font('Helvetica').fontSize(10).fillColor('#000000');
       doc.text(String(it.quantity), colQty, yStart, { width: 55, align: 'center' });
@@ -1897,8 +1942,12 @@ app.get('/api/public/invoice/:id/pdf', publicPdfLimiter, async (req, res, next) 
       doc.text(value, totalX + 113, y, { width: 110, align: 'right' });
       doc.y = y + (bold ? 20 : 16);
     };
-    totalRow('Subtotal', inr(sale.subtotal), false);
-    if (sale.gst_amount > 0) totalRow('GST', inr(sale.gst_amount), false);
+    totalRow(sale.gst_amount > 0 ? 'Taxable Value' : 'Subtotal', inr(sale.subtotal), false);
+    if (sale.gst_amount > 0) {
+      const { cgst, sgst } = splitCgstSgst(sale.gst_amount);
+      totalRow('CGST', inr(cgst), false);
+      totalRow('SGST', inr(sgst), false);
+    }
     if (Number(sale.discount_amount) > 0) totalRow('Discount', '- ' + inr(sale.discount_amount), false);
     doc.moveTo(totalX, doc.y).lineTo(553, doc.y).lineWidth(1.5).strokeColor(GREEN).stroke();
     doc.y += 6;
@@ -2080,6 +2129,8 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
       writeoffsRes,
       bestSellersRes,
       salesRes,
+      gstSummaryRes,
+      hsnSummaryRes,
     ] = await Promise.all([
       pool.query(
         `SELECT COUNT(DISTINCT s.id)::int AS bills, COALESCE(SUM((si.quantity - si.returned_qty) * si.unit_price * (1 + COALESCE(si.gst_rate,0)/100.0)), 0)::float8 AS revenue, COALESCE(SUM(si.quantity - si.returned_qty), 0)::int AS units, COALESCE(SUM((si.unit_price - si.cost_price) * (si.quantity - si.returned_qty)), 0)::float8 AS profit FROM sales s LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 AND s.status != 'cancelled'`,
@@ -2113,7 +2164,24 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
         `SELECT s.id, s.invoice_number, s.customer_name, COALESCE(s.payment_mode, 'cash') AS payment_mode, COALESCE(s.discount_amount, 0)::float8 AS discount_amount, s.total::float8 AS total, s.subtotal::float8 AS subtotal, s.gst_amount::float8 AS gst_amount, s.created_at, s.status, u.name AS served_by, COUNT(si.id)::int AS item_count, COALESCE(SUM(si.returned_qty),0)::int AS returned_units FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN sale_items si ON si.sale_id = s.id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 GROUP BY s.id, u.name ORDER BY s.id DESC LIMIT 500`,
         [from, to, req.storeId]
       ),
+      pool.query(
+        `SELECT COALESCE(si.gst_rate, 0)::float8 AS gst_rate, COUNT(DISTINCT s.id)::int AS bills, COALESCE(SUM(si.quantity - si.returned_qty), 0)::int AS units, ROUND(COALESCE(SUM(CASE WHEN si.quantity > 0 THEN si.line_total * (si.quantity - si.returned_qty)::numeric / si.quantity ELSE 0 END), 0), 2)::float8 AS taxable_value, ROUND(COALESCE(SUM(CASE WHEN si.quantity > 0 THEN (si.line_total * (si.quantity - si.returned_qty)::numeric / si.quantity) * COALESCE(si.gst_rate, 0) / 100.0 ELSE 0 END), 0), 2)::float8 AS gst_amount FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 AND s.status != 'cancelled' GROUP BY COALESCE(si.gst_rate, 0) HAVING COALESCE(SUM(si.quantity - si.returned_qty), 0) > 0 ORDER BY gst_rate ASC`,
+        [from, to, req.storeId]
+      ),
+      pool.query(
+        `SELECT COALESCE(NULLIF(TRIM(si.hsn_code), ''), 'Unassigned') AS hsn_code, COALESCE(si.gst_rate, 0)::float8 AS gst_rate, COALESCE(SUM(si.quantity - si.returned_qty), 0)::int AS units, ROUND(COALESCE(SUM(CASE WHEN si.quantity > 0 THEN si.line_total * (si.quantity - si.returned_qty)::numeric / si.quantity ELSE 0 END), 0), 2)::float8 AS taxable_value, ROUND(COALESCE(SUM(CASE WHEN si.quantity > 0 THEN (si.line_total * (si.quantity - si.returned_qty)::numeric / si.quantity) * COALESCE(si.gst_rate, 0) / 100.0 ELSE 0 END), 0), 2)::float8 AS gst_amount FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE s.store_id = $3 AND ${istDay('s.created_at')} BETWEEN $1 AND $2 AND s.status != 'cancelled' GROUP BY COALESCE(NULLIF(TRIM(si.hsn_code), ''), 'Unassigned'), COALESCE(si.gst_rate, 0) HAVING COALESCE(SUM(si.quantity - si.returned_qty), 0) > 0 ORDER BY taxable_value DESC, hsn_code ASC`,
+        [from, to, req.storeId]
+      ),
     ]);
+
+    const enrichTaxRow = (r) => {
+      const taxable = round2(r.taxable_value);
+      const gst = round2(r.gst_amount);
+      const { cgst, sgst } = splitCgstSgst(gst);
+      return { ...r, taxable_value: taxable, gst_amount: gst, cgst, sgst, total_value: round2(taxable + gst) };
+    };
+    const gstSummary = gstSummaryRes.rows.map(enrichTaxRow);
+    const hsnSummary = hsnSummaryRes.rows.map(enrichTaxRow);
 
     const discTotal = discountRes.rows[0].disc || 0;
     const rawSummary = summaryRes.rows[0];
@@ -2122,6 +2190,8 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
       revenue: Math.max(0, rawSummary.revenue - discTotal),
       profit: rawSummary.profit - discTotal,
       discount: discTotal,
+      taxable: round2(gstSummary.reduce((a, b) => a + b.taxable_value, 0)),
+      gst: round2(gstSummary.reduce((a, b) => a + b.gst_amount, 0)),
     };
     const paymentSplit = paymentSplitRes.rows;
     const refunds = refundsRes.rows[0];
@@ -2130,7 +2200,7 @@ app.get('/api/reports/sales', requireAuth, requireFeature('reports'), async (req
     const bestSellers = bestSellersRes.rows;
     const sales = salesRes.rows;
 
-    res.json({ from, to, summary, paymentSplit, refunds, cancelled, writeoffs, bestSellers, sales });
+    res.json({ from, to, summary, paymentSplit, refunds, cancelled, writeoffs, bestSellers, sales, gstSummary, hsnSummary });
   } catch (e) { next(e); }
 });
 
@@ -2164,12 +2234,13 @@ app.put('/api/settings', requireAuth, requireOwner, async (req, res, next) => {
     }
     const b = req.body || {};
     const updated = await pool.query(
-      'UPDATE settings SET store_name=$1, store_address=$2, phone=$3, license_number=$4, gst_enabled=$5, gst_number=$6 WHERE store_id=$7 RETURNING *',
+      'UPDATE settings SET store_name=$1, store_address=$2, phone=$3, license_number=$4, gst_enabled=$5, gst_number=$6, gst_inclusive=$7 WHERE store_id=$8 RETURNING *',
       [
         String(b.store_name ?? s.store_name).trim(), String(b.store_address ?? s.store_address).trim(),
         String(b.phone ?? s.phone).trim(), String(b.license_number ?? s.license_number).trim(),
         b.gst_enabled !== undefined ? (b.gst_enabled ? 1 : 0) : s.gst_enabled,
         String(b.gst_number ?? s.gst_number).trim(),
+        b.gst_inclusive !== undefined ? (b.gst_inclusive ? 1 : 0) : (s.gst_inclusive ?? 1),
         req.storeId
       ]
     );
@@ -2404,7 +2475,7 @@ app.post('/api/import/commit', requireAuth, requireOwner, requireFeature('import
 
         // FIX 3: Silent Empty-Row Guard — ignore rows where all fields are completely blank
         const hasAnyData = Boolean(
-          nm || r.company || r.type || r.shelf || r.gst_rate ||
+          nm || r.company || r.type || r.shelf || r.gst_rate || r.hsn_code ||
           r.buy_price || r.sell_price || r.batch_no || r.expiry_date || r.quantity
         );
         if (!hasAnyData) continue; // Trailing completely blank row — silently ignore
@@ -2438,13 +2509,14 @@ app.post('/api/import/commit', requireAuth, requireOwner, requireFeature('import
           if (!medUpsertMap.has(cacheKey)) {
             const type = (String(r.type || '').trim() || 'Tablet').slice(0, 100);
             const shelf = (String(r.shelf || '').trim() || '').slice(0, 50);
+            const hsnCode = cleanHsn(r.hsn_code ?? r.hsn);
             const buy = Math.max(0, importNumber(r.buy_price) || 0);
             const sell = Math.max(0, importNumber(r.sell_price) || 0);
             let gst = importNumber(r.gst_rate);
             if (!isFinite(gst) || gst < 0 || gst > 100) gst = 12;
 
             medUpsertMap.set(cacheKey, {
-              name: nm, company: co, type, shelf, buy_price: buy, sell_price: sell, gst_rate: gst,
+              name: nm, company: co, type, shelf, hsn_code: hsnCode, buy_price: buy, sell_price: sell, gst_rate: gst,
               low_stock_threshold: 10, logo_url: logoFor(co), store_id: req.storeId,
             });
             summary.created++;
@@ -2456,13 +2528,14 @@ app.post('/api/import/commit', requireAuth, requireOwner, requireFeature('import
           if (!medUpsertMap.has(cacheKey)) {
             const type = (String(r.type || '').trim() || 'Tablet').slice(0, 100);
             const shelf = (String(r.shelf || '').trim() || '').slice(0, 50);
+            const hsnCode = cleanHsn(r.hsn_code ?? r.hsn);
             const buy = Math.max(0, importNumber(r.buy_price) || 0);
             const sell = Math.max(0, importNumber(r.sell_price) || 0);
             let gst = importNumber(r.gst_rate);
             if (!isFinite(gst) || gst < 0 || gst > 100) gst = 12;
 
             medUpsertMap.set(cacheKey, {
-              name: nm, company: co, type, shelf, buy_price: buy, sell_price: sell, gst_rate: gst,
+              name: nm, company: co, type, shelf, hsn_code: hsnCode, buy_price: buy, sell_price: sell, gst_rate: gst,
               low_stock_threshold: 10, logo_url: logoFor(co), store_id: req.storeId,
             });
             summary.revived++;
@@ -2496,13 +2569,14 @@ app.post('/api/import/commit', requireAuth, requireOwner, requireFeature('import
         const logoUrls = chunk.map((c) => c.logo_url);
         const storeIds = chunk.map((c) => c.store_id);
         const actives = chunk.map(() => 1);
+        const hsnCodes = chunk.map((c) => c.hsn_code || '');
 
         const upsertRes = await client.query(`
-          INSERT INTO medicines (name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url, store_id, active)
+          INSERT INTO medicines (name, company, type, shelf, buy_price, sell_price, gst_rate, low_stock_threshold, logo_url, store_id, active, hsn_code)
           SELECT * FROM unnest(
             $1::text[], $2::text[], $3::text[], $4::text[],
             $5::numeric[], $6::numeric[], $7::numeric[], $8::int[],
-            $9::text[], $10::int[], $11::int[]
+            $9::text[], $10::int[], $11::int[], $12::text[]
           )
           ON CONFLICT (store_id, lower(name), lower(company))
           DO UPDATE SET
@@ -2512,9 +2586,10 @@ app.post('/api/import/commit', requireAuth, requireOwner, requireFeature('import
             buy_price = EXCLUDED.buy_price,
             sell_price = EXCLUDED.sell_price,
             gst_rate = EXCLUDED.gst_rate,
+            hsn_code = COALESCE(NULLIF(EXCLUDED.hsn_code, ''), medicines.hsn_code),
             logo_url = COALESCE(medicines.logo_url, EXCLUDED.logo_url)
           RETURNING id, lower(name) AS lower_name, lower(company) AS lower_company
-        `, [names, companies, types, shelves, buyPrices, sellPrices, gstRates, thresholds, logoUrls, storeIds, actives]);
+        `, [names, companies, types, shelves, buyPrices, sellPrices, gstRates, thresholds, logoUrls, storeIds, actives, hsnCodes]);
 
         for (const r of upsertRes.rows) {
           const key = `${r.lower_name}|${r.lower_company}`;
@@ -2745,8 +2820,8 @@ app.post('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, 
     const initialPassword = 'medistock' + String(newTenant.id) + 'ok';
     await addUser(uname, initialPassword, String(owner_name).trim(), 'owner', newTenant.id);
     await pool.query(
-      `INSERT INTO settings (id, store_id, store_name, store_address, phone, license_number, gst_enabled, gst_number, currency)
-       VALUES ($1, $1, $2, $3, $4, $5, 0, '', '₹')
+      `INSERT INTO settings (id, store_id, store_name, store_address, phone, license_number, gst_enabled, gst_inclusive, gst_number, currency)
+       VALUES ($1, $1, $2, $3, $4, $5, 0, 1, '', '₹')
        ON CONFLICT (id) DO UPDATE SET store_id = $1`,
       [newTenant.id, String(store_name).trim(), String(address || '').trim(), String(phone).trim(), String(license_number || '').trim()]
     );

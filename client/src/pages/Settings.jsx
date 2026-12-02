@@ -146,15 +146,46 @@ export default function Settings() {
             <Box sx={{ border: '1px solid #e0e6e4', borderRadius: 2, p: 2, width: '100%', minWidth: 0 }}>
               <FormControlLabel
                 sx={{ m: 0 }}
-                control={<Switch checked={!!store.gst_enabled} onChange={(e) => setStore({ ...store, gst_enabled: e.target.checked })} />}
+                control={<Switch checked={!!store.gst_enabled} onChange={(e) => setStore({ ...store, gst_enabled: e.target.checked ? 1 : 0 })} />}
                 label={<Typography sx={{ fontWeight: 600 }}>GST billing enabled</Typography>}
               />
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, overflowWrap: 'break-word' }}>
-                When ON, each medicine's GST % is added on top of the price on every bill.
+                {store.gst_enabled
+                  ? 'Tax breakup (CGST + SGST) and your GSTIN are included on bills & GSTR-1 reports.'
+                  : 'Keep OFF if your store is non-GST or Composition scheme.'}
               </Typography>
-              {store.gst_enabled && (
-                <TextField label="GSTIN Number" size="small" fullWidth value={store.gst_number} onChange={(e) => setStore({ ...store, gst_number: e.target.value })} sx={{ mt: 2 }} />
-              )}
+              {store.gst_enabled ? (
+                <Box sx={{ mt: 2, display: 'grid', gap: 1.5 }}>
+                  <TextField
+                    label="GSTIN Number"
+                    size="small"
+                    fullWidth
+                    placeholder="e.g. 22ABCDE1234F1Z5"
+                    helperText="15-digit GSTIN printed on customer Tax Invoices"
+                    inputProps={{ maxLength: 15 }}
+                    value={store.gst_number || ''}
+                    onChange={(e) => setStore({ ...store, gst_number: e.target.value.toUpperCase() })}
+                  />
+                  <Box sx={{ bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 1.5, px: 1.5, py: 1 }}>
+                    <FormControlLabel
+                      sx={{ m: 0 }}
+                      control={
+                        <Switch
+                          size="small"
+                          checked={store.gst_inclusive !== 0 && store.gst_inclusive !== false}
+                          onChange={(e) => setStore({ ...store, gst_inclusive: e.target.checked ? 1 : 0 })}
+                        />
+                      }
+                      label={<Typography variant="body2" sx={{ fontWeight: 600 }}>Prices include GST (MRP mode)</Typography>}
+                    />
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+                      {store.gst_inclusive !== 0 && store.gst_inclusive !== false
+                        ? 'Recommended for retail chemists: customer pays exact MRP; Base Value + CGST/SGST are split inside.'
+                        : 'Tax-exclusive: medicine GST % is added on top of Sell Price (wholesale pricing).'}
+                    </Typography>
+                  </Box>
+                </Box>
+              ) : null}
             </Box>
           </Box>
           <Button variant="contained" startIcon={<SaveIcon />} onClick={saveStore} sx={{ mt: 3 }}>

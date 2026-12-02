@@ -1,3 +1,5 @@
+import { splitCgstSgst } from './utils/gst';
+
 /**
  * Bill printing, shared by the billing screen and the reprint button in Reports.
  *
@@ -8,19 +10,28 @@ export function printInvoice(settings, sale, items, opts = {}) {
   const s = settings || {};
   const cancelled = sale.status === 'cancelled';
   const hasReturns = items.some((i) => (i.returned_qty || 0) > 0);
+  const { cgst, sgst } = splitCgstSgst(sale.gst_amount || 0);
 
   const rows = items.map((i) => {
     const returned = i.returned_qty || 0;
     const net = i.quantity - returned;
+    const lineTaxable = returned === 0 && i.line_total != null ? Number(i.line_total) : net * Number(i.unit_price || 0);
+    const metaParts = [
+      i.company,
+      i.hsn_code ? 'HSN ' + i.hsn_code : '',
+      'Batch ' + i.batch_number,
+      'Exp ' + i.expiry_date,
+      Number(i.gst_rate) > 0 ? `GST ${Number(i.gst_rate)}%` : '',
+    ].filter(Boolean);
     return `
       <tr${returned ? ' class="ret"' : ''}>
         <td>${esc(i.medicine_name)}
-          <div class="sub">${esc(i.company)} · Batch ${esc(i.batch_number)} · Exp ${esc(i.expiry_date)}</div>
+          <div class="sub">${esc(metaParts.join(' · '))}</div>
           ${returned ? `<div class="sub warn">${returned} returned</div>` : ''}
         </td>
         <td class="r">${returned ? `${net} <span class="sub">of ${i.quantity}</span>` : i.quantity}</td>
         <td class="r">₹${Number(i.unit_price).toFixed(2)}</td>
-        <td class="r">₹${(net * i.unit_price * (1 + (i.gst_rate || 0) / 100)).toFixed(2)}</td>
+        <td class="r">₹${lineTaxable.toFixed(2)}</td>
       </tr>`;
   }).join('');
 
@@ -65,8 +76,8 @@ export function printInvoice(settings, sale, items, opts = {}) {
       <tbody>${rows}</tbody>
     </table>
     <div class="totals">
-      <div><span>Subtotal</span><span>₹${Number(sale.subtotal).toFixed(2)}</span></div>
-      <div><span>GST</span><span>₹${Number(sale.gst_amount).toFixed(2)}</span></div>
+      <div><span>${Number(sale.gst_amount) > 0 ? 'Taxable Value' : 'Subtotal'}</span><span>₹${Number(sale.subtotal).toFixed(2)}</span></div>
+      ${Number(sale.gst_amount) > 0 ? `<div><span>CGST</span><span>₹${cgst.toFixed(2)}</span></div><div><span>SGST</span><span>₹${sgst.toFixed(2)}</span></div>` : ''}
       ${Number(sale.discount_amount) > 0 ? `<div><span>Discount</span><span>− ₹${Number(sale.discount_amount).toFixed(2)}</span></div>` : ''}
       <div><span>Bill total</span><span>₹${Number(sale.total).toFixed(2)}</span></div>
       ${refunded > 0 ? `<div><span>Refunded</span><span>− ₹${refunded.toFixed(2)}</span></div>` : ''}

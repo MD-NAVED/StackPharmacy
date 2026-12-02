@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS medicines (
   buy_price           NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
   sell_price          NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
   gst_rate            NUMERIC(5, 2) NOT NULL DEFAULT 12.00,
+  hsn_code            VARCHAR(20) NOT NULL DEFAULT '',
   low_stock_threshold INTEGER NOT NULL DEFAULT 10,
   logo_url            TEXT,
   active              INTEGER NOT NULL DEFAULT 1,
@@ -115,9 +116,10 @@ CREATE TABLE IF NOT EXISTS sale_items (
   batch_number  VARCHAR(255) NOT NULL,
   expiry_date   DATE NOT NULL,
   quantity      INTEGER NOT NULL,
-  unit_price    NUMERIC(12, 2) NOT NULL,
+  unit_price    NUMERIC(12, 4) NOT NULL,
   cost_price    NUMERIC(12, 2) NOT NULL,
   gst_rate      NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
+  hsn_code      VARCHAR(20) NOT NULL DEFAULT '',
   line_total    NUMERIC(12, 2) NOT NULL,
   returned_qty  INTEGER NOT NULL DEFAULT 0
 );
@@ -145,7 +147,7 @@ CREATE TABLE IF NOT EXISTS sale_return_items (
   medicine_id    INTEGER NOT NULL REFERENCES medicines(id),
   batch_id       INTEGER NOT NULL REFERENCES batches(id),
   quantity       INTEGER NOT NULL,
-  unit_price     NUMERIC(12, 2) NOT NULL,
+  unit_price     NUMERIC(12, 4) NOT NULL,
   gst_rate       NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
   refund_amount  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
   restocked      INTEGER NOT NULL DEFAULT 1
@@ -180,6 +182,7 @@ CREATE TABLE IF NOT EXISTS settings (
   phone           VARCHAR(50) NOT NULL DEFAULT '',
   license_number  VARCHAR(100) NOT NULL DEFAULT '',
   gst_enabled     INTEGER NOT NULL DEFAULT 0,
+  gst_inclusive   INTEGER NOT NULL DEFAULT 1,
   gst_number      VARCHAR(50) NOT NULL DEFAULT '',
   currency        VARCHAR(10) NOT NULL DEFAULT '₹'
 );
