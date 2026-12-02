@@ -53,4 +53,5 @@ const client = new Client({
   } catch (err) {
     console.error('[reset-pwd] Database error:', err.message);
     process.exit(1);
-  }\n})();
+  }
+})();
