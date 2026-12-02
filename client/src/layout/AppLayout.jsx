@@ -7,19 +7,21 @@ import {
 import MenuIcon from '@mui/icons-material/Menu';
 import LogoutIcon from '@mui/icons-material/Logout';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
-import CameraAltOutlinedIcon from '@mui/icons-material/CameraAltOutlined';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import BrandMark, { BrandWordmark } from '../components/BrandMark';
-import SpaceDashboardIcon from '@mui/icons-material/SpaceDashboard';
-import PointOfSaleIcon from '@mui/icons-material/PointOfSale';
-import MedicationIcon from '@mui/icons-material/Medication';
-import FactoryIcon from '@mui/icons-material/Factory';
-import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
-import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
-import BarChartIcon from '@mui/icons-material/BarChart';
-import SettingsIcon from '@mui/icons-material/Settings';
-import MenuBookIcon from '@mui/icons-material/MenuBook';
-import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
+import {
+  NavDashboardIcon,
+  NavBillingIcon,
+  NavKhataIcon,
+  NavMedicineIcon,
+  NavCompanyIcon,
+  NavPurchaseIcon,
+  NavScanIcon,
+  NavAlertsIcon,
+  NavReportsIcon,
+  NavSettingsIcon,
+  NavSubscriptionIcon,
+} from '../components/NavIcons';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { getTrialDaysRemaining } from '../tiers';
@@ -69,16 +71,16 @@ export default function AppLayout() {
   }, []);
 
   const nav = [
-    { label: 'Dashboard', icon: <SpaceDashboardIcon />, to: '/dashboard' },
-    { label: 'Billing (New Sale)', icon: <PointOfSaleIcon />, to: '/billing' },
-    { label: 'Credit Book (Khata)', icon: <MenuBookIcon />, to: '/khata' },
-    { label: 'Medicines', icon: <MedicationIcon />, to: '/medicines' },
-    ...(user.role === 'owner' ? [{ label: 'Companies', icon: <FactoryIcon />, to: '/companies' }] : []),
-    { label: 'Purchases (Stock In)', icon: <ShoppingCartIcon />, to: '/purchases' },
-    { label: 'Alerts', icon: <NotificationsActiveIcon />, to: '/alerts', badge: alertCount },
-    { label: 'Reports', icon: <BarChartIcon />, to: '/reports' },
-    ...(user.role === 'owner' ? [{ label: 'Settings', icon: <SettingsIcon />, to: '/settings' }] : []),
-    ...(user.role === 'owner' ? [{ label: 'Subscription', icon: <WorkspacePremiumIcon />, to: '/subscription' }] : []),
+    { group: 'Counter', label: 'Dashboard', icon: <NavDashboardIcon size={18} />, to: '/dashboard' },
+    { group: 'Counter', label: 'Billing (New Sale)', icon: <NavBillingIcon size={18} />, to: '/billing' },
+    { group: 'Counter', label: 'Credit Book (Khata)', icon: <NavKhataIcon size={18} />, to: '/khata' },
+    { group: 'Inventory', label: 'Medicines', icon: <NavMedicineIcon size={18} />, to: '/medicines' },
+    ...(user.role === 'owner' ? [{ group: 'Inventory', label: 'Companies', icon: <NavCompanyIcon size={18} />, to: '/companies' }] : []),
+    { group: 'Inventory', label: 'Purchases (Stock In)', icon: <NavPurchaseIcon size={18} />, to: '/purchases' },
+    { group: 'Inventory', label: 'Alerts', icon: <NavAlertsIcon size={18} />, to: '/alerts', badge: alertCount },
+    { group: 'Store', label: 'Reports', icon: <NavReportsIcon size={18} />, to: '/reports' },
+    ...(user.role === 'owner' ? [{ group: 'Store', label: 'Settings', icon: <NavSettingsIcon size={18} />, to: '/settings' }] : []),
+    ...(user.role === 'owner' ? [{ group: 'Store', label: 'Subscription', icon: <NavSubscriptionIcon size={18} />, to: '/subscription' }] : []),
   ];
 
   const doLogout = async () => {
@@ -92,30 +94,96 @@ export default function AppLayout() {
       <Toolbar sx={{ px: 2 }}>
         <BrandMark size={34} sx={{ mr: 1.25 }} />
         <Box>
-          <BrandWordmark variant="light" sx={{ fontSize: '1.05rem', letterSpacing: 0.3, lineHeight: 1.1 }} />
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Pharmacy Manager</Typography>
+          <BrandWordmark variant="light" sx={{ fontSize: '1.05rem', letterSpacing: '-0.01em', lineHeight: 1.1 }} />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 500 }}>Pharmacy Manager</Typography>
         </Box>
       </Toolbar>
       <Divider />
-      <List sx={{ px: 1.5, py: 1 }}>
-        {nav.map((item) => {
+      <List sx={{ px: 1.5, py: 1.25 }}>
+        {nav.map((item, idx) => {
           const active = location.pathname === item.to;
-          const button = (
-            <ListItemButton
-              key={item.to}
-              onClick={() => { navigate(item.to); setMobileOpen(false); }}
-              selected={active}
-              sx={{ borderRadius: 2, mb: 0.5, '&.Mui-selected': { bgcolor: 'primary.main', color: '#fff', '&:hover': { bgcolor: 'primary.dark' }, '& .MuiListItemIcon-root': { color: '#fff' } } }}
-            >
-              <ListItemIcon sx={{ minWidth: 40 }}>
-                {item.badge
-                  ? <Badge badgeContent={item.badge} color="error"><NotificationsActiveIcon /></Badge>
-                  : item.icon}
-              </ListItemIcon>
-              <ListItemText primary={item.label} primaryTypographyProps={{ fontSize: 14, fontWeight: active ? 700 : 500 }} />
-            </ListItemButton>
+          const showGroup = idx === 0 || nav[idx - 1].group !== item.group;
+          return (
+            <Box key={item.to}>
+              {showGroup && (
+                <Typography
+                  sx={{
+                    px: 1,
+                    pt: idx === 0 ? 0.25 : 1.5,
+                    pb: 0.6,
+                    fontSize: '0.67rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    color: '#94a3b8',
+                  }}
+                >
+                  {item.group}
+                </Typography>
+              )}
+              <ListItemButton
+                onClick={() => { navigate(item.to); setMobileOpen(false); }}
+                selected={active}
+                sx={{
+                  borderRadius: '10px',
+                  mb: 0.45,
+                  py: 0.75,
+                  px: 1,
+                  color: '#334155',
+                  transition: 'all 160ms ease',
+                  '&:hover': {
+                    bgcolor: '#f0fdfa',
+                    color: '#00695c',
+                    '& .nav-icon-box': {
+                      bgcolor: '#ccfbf1',
+                      color: '#00695c',
+                    },
+                  },
+                  '&.Mui-selected': {
+                    background: 'linear-gradient(135deg, #00695c 0%, #0d9488 100%)',
+                    color: '#fff',
+                    boxShadow: '0 4px 14px -4px rgba(0, 105, 92, 0.36)',
+                    '&:hover': {
+                      background: 'linear-gradient(135deg, #005b4f 0%, #0b8277 100%)',
+                    },
+                    '& .nav-icon-box': {
+                      bgcolor: 'rgba(255, 255, 255, 0.2)',
+                      color: '#fff',
+                    },
+                  },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 40 }}>
+                  <Box
+                    className="nav-icon-box"
+                    sx={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: '8px',
+                      bgcolor: '#f1f5f4',
+                      color: '#475569',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 160ms ease',
+                    }}
+                  >
+                    {item.badge
+                      ? <Badge badgeContent={item.badge} color="error" max={99}><NavAlertsIcon size={18} /></Badge>
+                      : item.icon}
+                  </Box>
+                </ListItemIcon>
+                <ListItemText
+                  primary={item.label}
+                  primaryTypographyProps={{
+                    fontSize: '0.86rem',
+                    fontWeight: active ? 700 : 600,
+                    letterSpacing: '-0.01em',
+                  }}
+                />
+              </ListItemButton>
+            </Box>
           );
-          return button;
         })}
       </List>
     </Box>
@@ -175,7 +243,7 @@ export default function AppLayout() {
               sx={{ mr: 1, color: alertCount > 0 ? 'warning.dark' : 'text.secondary' }}
             >
               <Badge badgeContent={alertCount} color="error" max={99}>
-                <NotificationsActiveIcon />
+                <NavAlertsIcon size={20} />
               </Badge>
             </IconButton>
           </Tooltip>
@@ -255,16 +323,16 @@ export default function AppLayout() {
         }}
       >
         {[
-          { label: 'Home', to: '/dashboard', icon: <SpaceDashboardIcon fontSize="small" /> },
-          { label: 'Bill', to: '/billing', icon: <PointOfSaleIcon fontSize="small" /> },
-          { label: 'Scan', to: '/purchases?action=scan', matchPath: '/purchases', icon: <CameraAltOutlinedIcon fontSize="small" /> },
-          { label: 'Stock', to: '/medicines', icon: <MedicationIcon fontSize="small" /> },
+          { label: 'Home', to: '/dashboard', icon: <NavDashboardIcon size={20} /> },
+          { label: 'Bill', to: '/billing', icon: <NavBillingIcon size={20} /> },
+          { label: 'Scan', to: '/purchases?action=scan', matchPath: '/purchases', icon: <NavScanIcon size={20} /> },
+          { label: 'Stock', to: '/medicines', icon: <NavMedicineIcon size={20} /> },
           {
             label: 'Alerts',
             to: '/alerts',
             icon: (
               <Badge badgeContent={alertCount} color="error" max={99}>
-                <NotificationsActiveIcon fontSize="small" />
+                <NavAlertsIcon size={20} />
               </Badge>
             ),
           },

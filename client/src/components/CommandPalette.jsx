@@ -15,18 +15,20 @@ import {
   Stack,
 } from '@mui/material';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
-import PointOfSaleIcon from '@mui/icons-material/PointOfSale';
-import CameraAltOutlinedIcon from '@mui/icons-material/CameraAltOutlined';
-import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
-import MenuBookIcon from '@mui/icons-material/MenuBook';
-import SpaceDashboardIcon from '@mui/icons-material/SpaceDashboard';
-import MedicationIcon from '@mui/icons-material/Medication';
-import FactoryIcon from '@mui/icons-material/Factory';
-import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
-import BarChartIcon from '@mui/icons-material/BarChart';
-import SettingsIcon from '@mui/icons-material/Settings';
-import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
 import KeyboardReturnRoundedIcon from '@mui/icons-material/KeyboardReturnRounded';
+import {
+  NavDashboardIcon,
+  NavBillingIcon,
+  NavKhataIcon,
+  NavMedicineIcon,
+  NavCompanyIcon,
+  NavPurchaseIcon,
+  NavScanIcon,
+  NavAlertsIcon,
+  NavReportsIcon,
+  NavSettingsIcon,
+  NavSubscriptionIcon,
+} from './NavIcons';
 import { api, getCachedData } from '../api';
 import { fmt, fmtQty } from '../utils';
 
@@ -61,7 +63,7 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         subtitle: 'Open fast FEFO POS & billing counter',
         to: '/billing',
         tag: 'POS',
-        icon: <PointOfSaleIcon fontSize="small" />,
+        icon: <NavBillingIcon size={18} />,
       },
       {
         id: 'act-scan',
@@ -70,7 +72,7 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         subtitle: 'Upload photo or PDF purchase bill',
         to: '/purchases?action=scan',
         tag: 'AI Scan',
-        icon: <CameraAltOutlinedIcon fontSize="small" />,
+        icon: <NavScanIcon size={18} />,
       },
       {
         id: 'act-alerts',
@@ -80,7 +82,7 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         to: '/alerts',
         tag: alertCount > 0 ? `${alertCount} Alerts` : 'Check',
         tagColor: alertCount > 0 ? 'error' : 'default',
-        icon: <NotificationsActiveIcon fontSize="small" />,
+        icon: <NavAlertsIcon size={18} />,
       },
       {
         id: 'act-khata',
@@ -89,20 +91,20 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         subtitle: 'View customer udhaar & record payments',
         to: '/khata',
         tag: 'Khata',
-        icon: <MenuBookIcon fontSize="small" />,
+        icon: <NavKhataIcon size={18} />,
       },
     ];
 
     const pages = [
-      { id: 'pg-dash', group: 'Pages', label: 'Dashboard', subtitle: 'Daily sales chart & store KPIs', to: '/dashboard', icon: <SpaceDashboardIcon fontSize="small" /> },
-      { id: 'pg-med', group: 'Pages', label: 'Medicines Catalog', subtitle: 'Browse strips, prices & stock levels', to: '/medicines', icon: <MedicationIcon fontSize="small" /> },
-      { id: 'pg-pur', group: 'Pages', label: 'Purchases (Stock In)', subtitle: 'Distributor bills & batch history', to: '/purchases', icon: <ShoppingCartIcon fontSize="small" /> },
-      { id: 'pg-rep', group: 'Pages', label: 'Reports', subtitle: 'Sales, GST & margin summaries', to: '/reports', icon: <BarChartIcon fontSize="small" /> },
+      { id: 'pg-dash', group: 'Pages', label: 'Dashboard', subtitle: 'Daily sales chart & store KPIs', to: '/dashboard', icon: <NavDashboardIcon size={18} /> },
+      { id: 'pg-med', group: 'Pages', label: 'Medicines Catalog', subtitle: 'Browse strips, prices & stock levels', to: '/medicines', icon: <NavMedicineIcon size={18} /> },
+      { id: 'pg-pur', group: 'Pages', label: 'Purchases (Stock In)', subtitle: 'Distributor bills & batch history', to: '/purchases', icon: <NavPurchaseIcon size={18} /> },
+      { id: 'pg-rep', group: 'Pages', label: 'Reports', subtitle: 'Sales, GST & margin summaries', to: '/reports', icon: <NavReportsIcon size={18} /> },
       ...(role === 'owner'
         ? [
-            { id: 'pg-comp', group: 'Pages', label: 'Companies & Distributors', subtitle: 'Manage supplier directory', to: '/companies', icon: <FactoryIcon fontSize="small" /> },
-            { id: 'pg-set', group: 'Pages', label: 'Settings', subtitle: 'Store name, GST & WhatsApp config', to: '/settings', icon: <SettingsIcon fontSize="small" /> },
-            { id: 'pg-sub', group: 'Pages', label: 'Subscription & Plan', subtitle: 'Manage plan and trial status', to: '/subscription', icon: <WorkspacePremiumIcon fontSize="small" /> },
+            { id: 'pg-comp', group: 'Pages', label: 'Companies & Distributors', subtitle: 'Manage supplier directory', to: '/companies', icon: <NavCompanyIcon size={18} /> },
+            { id: 'pg-set', group: 'Pages', label: 'Settings', subtitle: 'Store name, GST & WhatsApp config', to: '/settings', icon: <NavSettingsIcon size={18} /> },
+            { id: 'pg-sub', group: 'Pages', label: 'Subscription & Plan', subtitle: 'Manage plan and trial status', to: '/subscription', icon: <NavSubscriptionIcon size={18} /> },
           ]
         : []),
     ];
@@ -136,7 +138,7 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
         state: { prefillMedicineId: m.id },
         tag: fmt(m.sell_price),
         tagColor: m.stock > 0 ? 'primary' : 'default',
-        icon: <MedicationIcon fontSize="small" />,
+        icon: <NavMedicineIcon size={18} />,
       }));
 
     return [...filteredStatic, ...medMatches];

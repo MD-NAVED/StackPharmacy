@@ -11,16 +11,21 @@ const theme = createTheme({
     background: { default: '#f1f5f4', paper: '#ffffff' },
   },
   typography: {
-    fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-    h5: { fontWeight: 700 },
-    h6: { fontWeight: 700 },
+    fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    h4: { fontWeight: 800, letterSpacing: '-0.025em' },
+    h5: { fontWeight: 800, letterSpacing: '-0.02em' },
+    h6: { fontWeight: 700, letterSpacing: '-0.015em' },
     subtitle2: { fontWeight: 600 },
+    button: { textTransform: 'none', fontWeight: 600, letterSpacing: '-0.005em' },
   },
   shape: { borderRadius: 10 },
   components: {
     MuiButton: {
       defaultProps: { disableElevation: true },
       styleOverrides: {
+        root: {
+          borderRadius: 9,
+        },
         contained: {
           transition: 'transform 150ms ease-out',
           '&:active': {

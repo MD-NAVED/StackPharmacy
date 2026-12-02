@@ -91,7 +91,7 @@ export default function Landing() {
         minHeight: '100vh',
         bgcolor: '#FFFFFF',
         color: '#1E293B',
-        fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+        fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
       }}
     >
       {/* TOP HEADER */}
