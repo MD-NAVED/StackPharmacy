@@ -2675,22 +2675,65 @@ app.post('/api/import/commit', requireAuth, requireOwner, requireFeature('import
 // Controls all 100+ pharmacy clients (tenants), subscriptions, MRR & kill-switch
 // ---------------------------------------------------------------------------
 
-// 1. Founder Platform Summary (MRR, Total Tenants, Active Subscriptions, Expiring Trials)
+// 1. Founder Platform Summary (MRR, Total Tenants, Active Subscriptions, Expiring Trials, GST & Payment Insights)
 app.get('/api/founder/stats', requireAuth, requirePlatformAdmin, async (req, res, next) => {
   try {
     await ensureSchema();
     const statsQuery = await pool.query(`
+      WITH settings_dedup AS (
+        SELECT DISTINCT ON (store_id)
+          store_id,
+          COALESCE(gst_enabled, 0)::int AS gst_enabled,
+          COALESCE(gst_inclusive, 1)::int AS gst_inclusive
+        FROM settings
+        WHERE store_id IS NOT NULL
+        ORDER BY store_id, id DESC
+      ),
+      sales_totals AS (
+        SELECT
+          COUNT(*)::int AS total_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND COALESCE(payment_mode, 'cash') = 'cash')::int AS cash_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'upi')::int AS upi_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'card')::int AS card_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'credit')::int AS credit_bills,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND COALESCE(payment_mode, 'cash') = 'cash'), 0)::float8 AS cash_total,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'upi'), 0)::float8 AS upi_total,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'card'), 0)::float8 AS card_total,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'credit'), 0)::float8 AS credit_total,
+          COALESCE(SUM(gst_amount) FILTER (WHERE status != 'cancelled'), 0)::float8 AS gst_collected
+        FROM sales
+      ),
+      med_totals AS (
+        SELECT
+          COUNT(*)::int AS total_medicines,
+          COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(hsn_code, '')), '') IS NOT NULL)::int AS hsn_ready_medicines
+        FROM medicines
+        WHERE active = 1
+      )
       SELECT
-        COUNT(*)::int AS total_tenants,
-        COUNT(*) FILTER (WHERE status = 'active')::int AS active_tenants,
-        COUNT(*) FILTER (WHERE status = 'trial' AND trial_ends_at > now())::int AS trial_tenants,
-        COUNT(*) FILTER (WHERE status = 'expired' OR (status = 'trial' AND trial_ends_at <= now()))::int AS expired_tenants,
-        COUNT(*) FILTER (WHERE status = 'suspended')::int AS suspended_tenants,
-        COUNT(*) FILTER (WHERE status = 'trial' AND trial_ends_at BETWEEN now() AND now() + interval '3 days')::int AS expiring_soon_trials,
-        COALESCE(SUM(CASE WHEN status = 'active' THEN price_per_month ELSE 0 END), 0)::float8 AS mrr,
-        (SELECT COUNT(*)::int FROM sales) AS platform_total_bills,
-        (SELECT COUNT(*)::int FROM medicines WHERE active = 1) AS platform_total_medicines
-      FROM tenants
+        (SELECT COUNT(*)::int FROM tenants) AS total_tenants,
+        (SELECT COUNT(*) FILTER (WHERE status = 'active')::int FROM tenants) AS active_tenants,
+        (SELECT COUNT(*) FILTER (WHERE status = 'trial' AND trial_ends_at > now())::int FROM tenants) AS trial_tenants,
+        (SELECT COUNT(*) FILTER (WHERE status = 'expired' OR (status = 'trial' AND trial_ends_at <= now()))::int FROM tenants) AS expired_tenants,
+        (SELECT COUNT(*) FILTER (WHERE status = 'suspended')::int FROM tenants) AS suspended_tenants,
+        (SELECT COUNT(*) FILTER (WHERE status = 'trial' AND trial_ends_at BETWEEN now() AND now() + interval '3 days')::int FROM tenants) AS expiring_soon_trials,
+        (SELECT COALESCE(SUM(CASE WHEN status = 'active' THEN price_per_month ELSE 0 END), 0)::float8 FROM tenants) AS mrr,
+        (SELECT COUNT(*) FILTER (WHERE sd.gst_enabled = 1)::int FROM settings_dedup sd JOIN tenants t ON t.id = sd.store_id) AS gst_enabled_stores,
+        (SELECT COUNT(*) FILTER (WHERE sd.gst_enabled = 1 AND sd.gst_inclusive = 1)::int FROM settings_dedup sd JOIN tenants t ON t.id = sd.store_id) AS gst_inclusive_stores,
+        (SELECT COUNT(*) FILTER (WHERE sd.gst_enabled = 1 AND sd.gst_inclusive = 0)::int FROM settings_dedup sd JOIN tenants t ON t.id = sd.store_id) AS gst_exclusive_stores,
+        st.total_bills AS platform_total_bills,
+        st.cash_bills AS platform_cash_bills,
+        st.upi_bills AS platform_upi_bills,
+        st.card_bills AS platform_card_bills,
+        st.credit_bills AS platform_credit_bills,
+        st.cash_total AS platform_cash_total,
+        st.upi_total AS platform_upi_total,
+        st.card_total AS platform_card_total,
+        st.credit_total AS platform_credit_total,
+        st.gst_collected AS platform_gst_collected,
+        mt.total_medicines AS platform_total_medicines,
+        mt.hsn_ready_medicines
+      FROM sales_totals st, med_totals mt
     `);
 
     const row = statsQuery.rows[0];
@@ -2707,11 +2750,24 @@ app.get('/api/founder/stats', requireAuth, requirePlatformAdmin, async (req, res
       arr,
       platformTotalBills: row.platform_total_bills,
       platformTotalMedicines: row.platform_total_medicines,
+      gstEnabledStores: row.gst_enabled_stores,
+      gstInclusiveStores: row.gst_inclusive_stores,
+      gstExclusiveStores: row.gst_exclusive_stores,
+      hsnReadyMedicines: row.hsn_ready_medicines,
+      platformGstCollected: row.platform_gst_collected,
+      platformCashBills: row.platform_cash_bills,
+      platformUpiBills: row.platform_upi_bills,
+      platformCardBills: row.platform_card_bills,
+      platformCreditBills: row.platform_credit_bills,
+      platformCashTotal: row.platform_cash_total,
+      platformUpiTotal: row.platform_upi_total,
+      platformCardTotal: row.platform_card_total,
+      platformCreditTotal: row.platform_credit_total,
     });
   } catch (e) { next(e); }
 });
 
-// 2. Tenants Directory List with Search & Status Filter
+// 2. Tenants Directory List with Search, Status Filter, GST Mode & Counter Payment Split
 app.get('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, res, next) => {
   try {
     await ensureSchema();
@@ -2720,33 +2776,86 @@ app.get('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, r
     const like = '%' + q + '%';
 
     let query = `
+      WITH settings_dedup AS (
+        SELECT DISTINCT ON (store_id)
+          store_id,
+          COALESCE(gst_enabled, 0)::int AS gst_enabled,
+          COALESCE(gst_inclusive, 1)::int AS gst_inclusive,
+          COALESCE(gst_number, '') AS gst_number
+        FROM settings
+        WHERE store_id IS NOT NULL
+        ORDER BY store_id, id DESC
+      ),
+      sales_agg AS (
+        SELECT
+          store_id,
+          COUNT(*)::int AS total_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND COALESCE(payment_mode, 'cash') = 'cash')::int AS cash_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'upi')::int AS upi_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'card')::int AS card_bills,
+          COUNT(*) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'credit')::int AS credit_bills,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND COALESCE(payment_mode, 'cash') = 'cash'), 0)::float8 AS cash_total,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'upi'), 0)::float8 AS upi_total,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'card'), 0)::float8 AS card_total,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled' AND LOWER(COALESCE(payment_mode, '')) = 'credit'), 0)::float8 AS credit_total,
+          COALESCE(SUM(gst_amount) FILTER (WHERE status != 'cancelled'), 0)::float8 AS total_gst_collected
+        FROM sales
+        GROUP BY store_id
+      ),
+      med_agg AS (
+        SELECT
+          store_id,
+          COUNT(*)::int AS total_medicines,
+          COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(hsn_code, '')), '') IS NOT NULL)::int AS hsn_filled_count,
+          COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(salt, '')), '') IS NOT NULL)::int AS salt_filled_count
+        FROM medicines
+        WHERE active = 1
+        GROUP BY store_id
+      )
       SELECT
-        id, store_name, owner_name, phone, email, city, state, license_number,
-        plan, status, tier, price_per_month::float8 AS price_per_month,
-        trial_ends_at, subscription_ends_at,
-        (SELECT COUNT(*) FROM sales s WHERE s.store_id = t.id)::int AS total_bills,
-        (SELECT COUNT(*) FROM medicines m WHERE m.store_id = t.id AND m.active = 1)::int AS total_medicines,
-        last_active_at, created_at,
-        ROUND(EXTRACT(EPOCH FROM (trial_ends_at - now())) / 86400)::int AS trial_days_left,
-        ROUND(EXTRACT(EPOCH FROM (subscription_ends_at - now())) / 86400)::int AS sub_days_left
+        t.id, t.store_name, t.owner_name, t.phone, t.email, t.city, t.state, t.license_number,
+        t.plan, t.status, t.tier, t.price_per_month::float8 AS price_per_month,
+        t.trial_ends_at, t.subscription_ends_at,
+        COALESCE(sa.total_bills, 0)::int AS total_bills,
+        COALESCE(ma.total_medicines, 0)::int AS total_medicines,
+        t.last_active_at, t.created_at,
+        ROUND(EXTRACT(EPOCH FROM (t.trial_ends_at - now())) / 86400)::int AS trial_days_left,
+        ROUND(EXTRACT(EPOCH FROM (t.subscription_ends_at - now())) / 86400)::int AS sub_days_left,
+        COALESCE(st.gst_enabled, 0)::int AS gst_enabled,
+        COALESCE(st.gst_inclusive, 1)::int AS gst_inclusive,
+        COALESCE(st.gst_number, '') AS gst_number,
+        COALESCE(ma.hsn_filled_count, 0)::int AS hsn_filled_count,
+        COALESCE(ma.salt_filled_count, 0)::int AS salt_filled_count,
+        COALESCE(sa.cash_bills, 0)::int AS cash_bills,
+        COALESCE(sa.upi_bills, 0)::int AS upi_bills,
+        COALESCE(sa.card_bills, 0)::int AS card_bills,
+        COALESCE(sa.credit_bills, 0)::int AS credit_bills,
+        COALESCE(sa.cash_total, 0)::float8 AS cash_total,
+        COALESCE(sa.upi_total, 0)::float8 AS upi_total,
+        COALESCE(sa.card_total, 0)::float8 AS card_total,
+        COALESCE(sa.credit_total, 0)::float8 AS credit_total,
+        COALESCE(sa.total_gst_collected, 0)::float8 AS total_gst_collected
       FROM tenants t
-      WHERE (store_name ILIKE $1 OR owner_name ILIKE $1 OR phone ILIKE $1 OR city ILIKE $1)
+      LEFT JOIN settings_dedup st ON st.store_id = t.id
+      LEFT JOIN sales_agg sa ON sa.store_id = t.id
+      LEFT JOIN med_agg ma ON ma.store_id = t.id
+      WHERE (t.store_name ILIKE $1 OR t.owner_name ILIKE $1 OR t.phone ILIKE $1 OR t.city ILIKE $1)
     `;
     const params = [like];
 
     if (status === 'active') {
-      query += ` AND status = 'active'`;
+      query += ` AND t.status = 'active'`;
     } else if (status === 'trial') {
-      query += ` AND status = 'trial' AND trial_ends_at > now()`;
+      query += ` AND t.status = 'trial' AND t.trial_ends_at > now()`;
     } else if (status === 'expiring') {
-      query += ` AND status = 'trial' AND trial_ends_at BETWEEN now() AND now() + interval '3 days'`;
+      query += ` AND t.status = 'trial' AND t.trial_ends_at BETWEEN now() AND now() + interval '3 days'`;
     } else if (status === 'expired') {
-      query += ` AND (status = 'expired' OR (status = 'trial' AND trial_ends_at <= now()))`;
+      query += ` AND (t.status = 'expired' OR (t.status = 'trial' AND t.trial_ends_at <= now()))`;
     } else if (status === 'suspended') {
-      query += ` AND status = 'suspended'`;
+      query += ` AND t.status = 'suspended'`;
     }
 
-    query += ` ORDER BY id DESC LIMIT 200`;
+    query += ` ORDER BY t.id DESC LIMIT 200`;
 
     const { rows } = await pool.query(query, params);
     res.json(rows);
@@ -2776,15 +2885,24 @@ app.post('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, 
     }
 
     const trialDuration = parseInt(trial_days, 10) || 14;
-    const assignedPlan = ['monthly', 'yearly', 'lifetime'].includes(plan) ? plan : 'trial';
+    const rawPlan = String(plan || 'trial').trim();
+    let assignedPlan = 'trial';
+    let assignedMonths = 1;
+    let price = 599.00;
+    if (rawPlan === 'elite-3yr' || rawPlan === 'lifetime') {
+      assignedPlan = rawPlan;
+      assignedMonths = 36;
+      price = 416.00;
+    } else if (rawPlan !== 'trial') {
+      const sku = resolvePlanId(rawPlan);
+      if (sku && BILLING_PLANS[sku]) {
+        assignedPlan = sku;
+        assignedMonths = BILLING_PLANS[sku].months;
+        price = BILLING_PLANS[sku].price_per_month;
+      }
+    }
     const status = assignedPlan === 'trial' ? 'trial' : 'active';
-    const perMonth = { monthly: 599.00, yearly: 416.00, lifetime: 277.00 }; // matches BILLING_PLANS
-    const planMonths = { monthly: 1, yearly: 12, lifetime: 36 };
-    const price = perMonth[assignedPlan] || 599.00;
-    // Feature tier: explicit choice wins, otherwise trial/lifetime = Elite.
-    const assignedTier = ['starter', 'pro', 'elite'].includes(tier)
-      ? tier
-      : (assignedPlan === 'trial' || assignedPlan === 'lifetime' ? 'elite' : 'pro');
+    const assignedTier = 'pro';
 
     const { rows } = await pool.query(
       `INSERT INTO tenants (
@@ -2805,7 +2923,7 @@ app.post('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, 
         status,
         price,
         trialDuration,
-        planMonths[assignedPlan] || 1,
+        assignedMonths,
         assignedTier,
       ]
     );
@@ -2817,7 +2935,7 @@ app.post('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, 
     let uname = String(phone).replace(/[^\d]/g, '').slice(-10) || ('store' + newTenant.id);
     const taken = (await pool.query('SELECT id FROM users WHERE username = $1', [uname])).rows[0];
     if (taken) uname = uname + newTenant.id;
-    const initialPassword = 'medistock' + String(newTenant.id) + 'ok';
+    const initialPassword = 'stack' + String(newTenant.id) + 'rx';
     await addUser(uname, initialPassword, String(owner_name).trim(), 'owner', newTenant.id);
     await pool.query(
       `INSERT INTO settings (id, store_id, store_name, store_address, phone, license_number, gst_enabled, gst_inclusive, gst_number, currency)
