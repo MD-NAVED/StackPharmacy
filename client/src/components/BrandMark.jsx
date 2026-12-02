@@ -2,7 +2,7 @@ import React, { useId } from 'react';
 import { Box, Typography } from '@mui/material';
 
 /**
- * Reusable StackPharmacy Option D (Minimal Flat Card Stack + Medical Cross) brand mark.
+ * Reusable StackPharmacy Option D (Minimal Flat Card Stack + Solar Duotone Pill) brand mark.
  * Renders crisp resolution-independent SVG with unique mask IDs safe for multiple instances.
  *
  * @param {object} props
@@ -100,9 +100,9 @@ export default function BrandMark({ size = 36, variant = 'light', shadow = true,
         </g>
 
         <rect x="246" y="114" width="186" height="308" rx="28" ry="28" fill={frontColor} />
-        <g fill="#FFFFFF">
-          <rect x="287" y="251" width="104" height="34" rx="4" />
-          <rect x="322" y="216" width="34" height="104" rx="4" />
+        <g transform="translate(339 268) rotate(38)">
+          <path d="M -29 -3.5 L -29 -36 A 29 29 0 0 1 29 -36 L 29 -3.5 Z" fill="#FFFFFF" />
+          <path d="M -29 3.5 L 29 3.5 L 29 36 A 29 29 0 0 1 -29 36 Z" fill="#FFFFFF" fillOpacity="0.44" />
         </g>
       </g>
     </Box>

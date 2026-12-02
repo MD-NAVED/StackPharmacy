@@ -35,13 +35,13 @@ function findChrome() {
  * Generates pure mathematical SVG geometry matching approved Option D:
  * - Three crisp fanned rounded slabs ordered back -> mid -> front
  * - True transparent cutout gaps between layers via SVG <mask> (zero background halo)
- * - Centered geometric white medical "+" cross cleanly punched/placed in front card
+ * - Centered Solar Duotone capsule pill cleanly placed in front card
  *
  * @param {object} opts
  * @param {string} opts.backColor   Deep back card hex
  * @param {string} opts.midColor    Middle card hex
  * @param {string} opts.frontColor  Front card hex
- * @param {string} opts.crossColor  Center cross fill ('#FFFFFF' or 'transparent' mask)
+ * @param {string} opts.crossColor  Center pill primary fill ('#FFFFFF' or 'transparent' mask)
  * @param {string} opts.idPrefix    Unique SVG mask id prefix (safe when multiple SVGs on same DOM!)
  */
 function buildOptionDSvg({
@@ -65,12 +65,10 @@ function buildOptionDSvg({
   // Crisp uniform transparent gap between slabs without sharpening tips to needles
   const gapStroke = 18;
 
-  const crossX = cx + cw / 2;
-  const crossY = cy + ch / 2;
-  const armLen = 104;
-  const armThick = 34;
+  const pillX = cx + cw / 2;
+  const pillY = cy + ch / 2;
 
-  const punchCrossInMask = crossColor === 'transparent';
+  const punchPillInMask = crossColor === 'transparent';
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="${widthAttr}" height="${heightAttr}" fill="none" role="img" aria-label="StackPharmacy Logo">
   <defs>
@@ -85,10 +83,12 @@ function buildOptionDSvg({
       </g>
       <rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="${rx}" ry="${rx}" fill="#000000" stroke="#000000" stroke-width="${gapStroke}" />
     </mask>
-    ${punchCrossInMask ? `<mask id="${idPrefix}-cut-front" maskUnits="userSpaceOnUse">
+    ${punchPillInMask ? `<mask id="${idPrefix}-cut-front" maskUnits="userSpaceOnUse">
       <rect x="0" y="0" width="512" height="512" fill="#FFFFFF" />
-      <rect x="${crossX - armLen / 2}" y="${crossY - armThick / 2}" width="${armLen}" height="${armThick}" rx="4" fill="#000000" />
-      <rect x="${crossX - armThick / 2}" y="${crossY - armLen / 2}" width="${armThick}" height="${armLen}" rx="4" fill="#000000" />
+      <g transform="translate(${pillX} ${pillY}) rotate(38)">
+        <path d="M -29 -3.5 L -29 -36 A 29 29 0 0 1 29 -36 L 29 -3.5 Z" fill="#000000" />
+        <path d="M -29 3.5 L 29 3.5 L 29 36 A 29 29 0 0 1 -29 36 Z" fill="#8E8E8E" />
+      </g>
     </mask>` : ''}
   </defs>
 
@@ -107,13 +107,13 @@ function buildOptionDSvg({
       </g>
     </g>
 
-    <!-- Front emerald slab + medical cross -->
-    <g${punchCrossInMask ? ` mask="url(#${idPrefix}-cut-front)"` : ''}>
+    <!-- Front emerald slab + Solar Duotone pill -->
+    <g${punchPillInMask ? ` mask="url(#${idPrefix}-cut-front)"` : ''}>
       <rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="${rx}" ry="${rx}" fill="${frontColor}" />
     </g>
-    ${punchCrossInMask ? '' : `<g fill="${crossColor}">
-      <rect x="${crossX - armLen / 2}" y="${crossY - armThick / 2}" width="${armLen}" height="${armThick}" rx="4" />
-      <rect x="${crossX - armThick / 2}" y="${crossY - armLen / 2}" width="${armThick}" height="${armLen}" rx="4" />
+    ${punchPillInMask ? '' : `<g transform="translate(${pillX} ${pillY}) rotate(38)">
+      <path d="M -29 -3.5 L -29 -36 A 29 29 0 0 1 29 -36 L 29 -3.5 Z" fill="${crossColor}" />
+      <path d="M -29 3.5 L 29 3.5 L 29 36 A 29 29 0 0 1 -29 36 Z" fill="${crossColor}" fill-opacity="0.44" />
     </g>`}
   </g>
 </svg>`;
