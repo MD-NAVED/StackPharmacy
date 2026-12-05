@@ -1,13 +1,24 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import * as Sentry from '@sentry/react';
 import { api } from './api';
 import { clearApiCache } from './cache';
 
 const AuthCtx = createContext(null);
 
+function extractImpersonateToken() {
+  if (typeof window === 'undefined') return null;
+  const m = /impersonate_token=([a-f0-9]+)/.exec(window.location.hash || '');
+  return m ? m[1] : null;
+}
+
 export function AuthProvider({ children }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [initialImpersonate] = useState(() => extractImpersonateToken());
+  const [impersonating, setImpersonating] = useState(() => Boolean(initialImpersonate));
   const [user, setUser] = useState(() => {
+    if (initialImpersonate) return null;
     try {
       const cached = JSON.parse(localStorage.getItem('medistock_user'));
       if (cached?.id) {
@@ -28,10 +39,9 @@ export function AuthProvider({ children }) {
     }
   }, [user]);
 
-  // Keep the cached user fresh — the plan tier can change after a payment
-  // while the session token stays the same, so re-sync on every app load.
+  // Keep the cached user fresh when signed in normally
   useEffect(() => {
-    if (!localStorage.getItem('medistock_token')) return;
+    if (initialImpersonate || !localStorage.getItem('medistock_token')) return;
     api('/api/auth/me')
       .then((u) => {
         localStorage.setItem('medistock_user', JSON.stringify(u));
@@ -41,15 +51,20 @@ export function AuthProvider({ children }) {
         setUser(u);
       })
       .catch(() => { /* 401 handling lives inside api() */ });
-  }, []);
+  }, [initialImpersonate]);
 
-  // Founder impersonation: the admin panel opens the client app with
-  // #impersonate_token=<session>. Swap it for a real logged-in session.
+  // Founder impersonation: the CRM opens /dashboard#impersonate_token=<session>.
+  // Clear prior store cache, swap token cleanly, hydrate session, and enter dashboard.
   useEffect(() => {
-    const m = /impersonate_token=([a-f0-9]+)/.exec(window.location.hash || '');
-    if (!m) return;
-    localStorage.setItem('medistock_token', m[1]);
+    const token = initialImpersonate || extractImpersonateToken();
+    if (!token) return;
+
+    setImpersonating(true);
+    clearApiCache();
+    localStorage.removeItem('medistock_user');
+    localStorage.setItem('medistock_token', token);
     history.replaceState(null, '', window.location.pathname + window.location.search);
+
     api('/api/auth/me')
       .then((u) => {
         localStorage.setItem('medistock_user', JSON.stringify(u));
@@ -57,11 +72,19 @@ export function AuthProvider({ children }) {
           Sentry.setUser({ id: String(u.id), username: u.username });
         }
         setUser(u);
+        setImpersonating(false);
+        if (location.pathname === '/' || location.pathname === '/login') {
+          navigate('/dashboard', { replace: true });
+        }
       })
-      .catch(() => localStorage.removeItem('medistock_token'));
-  }, []);
+      .catch(() => {
+        localStorage.removeItem('medistock_token');
+        setImpersonating(false);
+      });
+  }, [initialImpersonate, location.pathname, navigate]);
 
   const login = (token, user) => {
+    clearApiCache();
     localStorage.setItem('medistock_token', token);
     localStorage.setItem('medistock_user', JSON.stringify(user));
     if (user?.id) {
@@ -78,12 +101,13 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
-  return <AuthCtx.Provider value={{ user, login, logout }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ user, login, logout, impersonating }}>{children}</AuthCtx.Provider>;
 }
 
 export const useAuth = () => useContext(AuthCtx);
 
 export function RequireAuth() {
-  const { user } = useAuth();
+  const { user, impersonating } = useAuth();
+  if (impersonating) return null;
   return user ? <Outlet /> : <Navigate to="/login" replace />;
 }

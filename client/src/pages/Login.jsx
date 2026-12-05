@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import {
   Box, Card, CardContent, Typography, TextField, Button, InputAdornment,
   Alert, IconButton,
@@ -15,7 +15,7 @@ import { useAuth } from '../auth';
 import { BRAND_NAME, SUPPORT_WHATSAPP_LINK } from '../config/branding';
 
 export default function Login() {
-  const { login } = useAuth();
+  const { user, login, impersonating } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -24,6 +24,9 @@ export default function Login() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const expired = new URLSearchParams(window.location.search).get('expired') === '1';
+
+  if (impersonating) return null;
+  if (user) return <Navigate to="/dashboard" replace />;
 
   const submit = async (e) => {
     e.preventDefault();

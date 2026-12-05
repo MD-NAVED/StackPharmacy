@@ -3066,7 +3066,7 @@ app.post('/api/founder/tenants/:id/impersonate', requireAuth, requirePlatformAdm
     res.json({
       token,
       tenant,
-      redirectUrl: 'https://www.stackpharmacy.in/#impersonate_token=' + token,
+      redirectUrl: 'https://www.stackpharmacy.in/dashboard#impersonate_token=' + token,
     });
   } catch (e) { next(e); }
 });
@@ -3462,20 +3462,29 @@ app.post('/api/founder/tenants/:id/payment-link', requireAuth, requirePlatformAd
     );
     const paymentId = tpRes.rows[0].id;
 
-    const link = await rp.paymentLink.create({
-      amount: plan.amount,
-      currency: 'INR',
-      accept_partial: false,
-      reference_id: 'TP-' + paymentId + '-' + tenant.id + '-' + Date.now(),
-      description: 'StackPharmacy ' + plan.label + ' — ' + tenant.store_name,
-      customer: {
-        name: tenant.owner_name,
-        contact: String(tenant.phone).replace(/[^\d]/g, '').slice(-10),
-        email: tenant.email || undefined,
-      },
-      notify: { sms: false, email: false },
-      notes: { tenant_id: String(tenant.id), plan: planId, payment_id: String(paymentId) },
-    });
+    const cleanPhone = String(tenant.phone || '').replace(/[^\d]/g, '').slice(-10);
+    const customerInfo = {
+      name: String(tenant.owner_name || tenant.store_name || 'Store Owner').trim(),
+      ...(cleanPhone.length === 10 ? { contact: cleanPhone } : {}),
+      ...(tenant.email ? { email: String(tenant.email).trim() } : {}),
+    };
+
+    let link;
+    try {
+      link = await rp.paymentLink.create({
+        amount: plan.amount,
+        currency: 'INR',
+        accept_partial: false,
+        reference_id: 'TP-' + paymentId + '-' + tenant.id + '-' + Date.now(),
+        description: 'StackPharmacy ' + plan.label + ' — ' + tenant.store_name,
+        customer: customerInfo,
+        notify: { sms: false, email: false },
+        notes: { tenant_id: String(tenant.id), plan: planId, payment_id: String(paymentId) },
+      });
+    } catch (rpErr) {
+      await pool.query("DELETE FROM tenant_payments WHERE id = $1 AND status = 'created'", [paymentId]).catch(() => {});
+      return bad(res, 400, rpErr?.error?.description || rpErr?.message || 'Razorpay payment link creation failed');
+    }
 
     // Update with Razorpay payment link ID or order ID if returned
     await pool.query(
@@ -3484,7 +3493,7 @@ app.post('/api/founder/tenants/:id/payment-link', requireAuth, requirePlatformAd
     );
 
     const shortUrl = link.short_url;
-    const cleanPhone = String(tenant.phone).replace(/[^\d]/g, '').slice(-10);
+    const waPhone = cleanPhone.length === 10 ? cleanPhone : '';
     const waText = encodeURIComponent(
       `🏥 *Namaste ${tenant.owner_name} Ji (${tenant.store_name})*\n\n` +
       `Aapka StackPharmacy subscription renew karein — 100% secure payment page:\n` +
@@ -3495,7 +3504,7 @@ app.post('/api/founder/tenants/:id/payment-link', requireAuth, requirePlatformAd
 
     res.json({
       payment_link: shortUrl,
-      whatsapp_link: `https://wa.me/91${cleanPhone}?text=${waText}`,
+      whatsapp_link: waPhone ? `https://wa.me/91${waPhone}?text=${waText}` : '',
       plan: planId,
       amount: plan.amount,
       razorpay_link_id: link.id,
