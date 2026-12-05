@@ -74,7 +74,7 @@ async function run() {
 
     const checks = [
       'PharmacyTrack',
-      'First month free. Then ₹599 per month.',
+      '14-day free trial. Then ₹599 per month.',
       'Take a photo. Your stock updates itself.',
       'Save hours of typing every week.',
       'Start Free Trial',
@@ -87,11 +87,11 @@ async function run() {
       'Set up in one day, not one week',
       'Help on WhatsApp, in your language',
       'Simple, honest pricing',
-      'First month — Free',
+      '14-Day Free Trial',
       'Then ₹599 per month',
       'No hidden fees. Cancel anytime.',
       'Unlimited purchase bill scans',
-      'Start Your Free Month',
+      'Start 14-Day Free Trial',
       'Want to see every single step first?',
       'See the full 5-step guide',
       '5-Step Guide',

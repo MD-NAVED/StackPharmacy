@@ -96,10 +96,10 @@ async function run() {
       'Is my data safe?',
       'Do I need internet to use it?',
       'What if the scan does not read my bill?',
-      'What does it cost after the first month?',
+      'What does it cost after the 14-day free trial?',
       'Who do I contact if I need help?',
       'Made for pharmacy owners across India.',
-      'Start free — first month free'
+      'Start free — 14-day trial'
     ];
 
     console.log('\n4. Verifying text presence in live browser DOM:');

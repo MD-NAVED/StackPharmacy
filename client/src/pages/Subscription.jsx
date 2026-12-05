@@ -198,7 +198,7 @@ export default function Subscription() {
             size="small"
             color="success"
             icon={<BoltIcon sx={{ fontSize: 16 }} />}
-            label="First Month Free"
+            label="14-Day Free Trial"
             sx={{ fontWeight: 700 }}
           />
           <Chip

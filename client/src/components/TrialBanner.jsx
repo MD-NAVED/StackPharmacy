@@ -8,9 +8,9 @@ import { SUPPORT_WHATSAPP_LINK } from '../config/branding';
 
 /**
  * Honest trial banner:
- * - Days 1 to 24: No banner (clean UI for chemist exploring the app)
- * - Days 25 to 30: ONE dismissible banner: "Your free month ends on {date}. After that it is ₹599 per month."
- * - Day 31+: Dismissible banner only ("Your free trial has ended. Continue using your store or subscribe to Pro for ₹599 per month.")
+ * - Days 1 to 9: No banner (clean UI for chemist exploring the app)
+ * - Days 10 to 14: ONE dismissible banner: "Your free trial ends on {date}. After that it is ₹599 per month."
+ * - Day 15+: Dismissible banner only ("Your free trial has ended. Continue using your store or subscribe to Pro for ₹599 per month.")
  * - NEVER locks data — store keeps functioning completely.
  */
 export default function TrialBanner({ showUpgradeButton = true, sx = {} }) {
@@ -32,7 +32,7 @@ export default function TrialBanner({ showUpgradeButton = true, sx = {} }) {
   const daysRemaining = Math.ceil(msRemaining / (1000 * 60 * 60 * 24));
   const isExpired = msRemaining <= 0;
 
-  // Day 1-24: no banner clutter
+  // Days 1-9 (14-day trial): no banner clutter when > 5 days remain
   if (!isExpired && daysRemaining > 5) {
     return null;
   }
@@ -52,7 +52,7 @@ export default function TrialBanner({ showUpgradeButton = true, sx = {} }) {
 
   const message = isExpired
     ? 'Your free trial has ended. Continue using your store or subscribe to Pro for ₹599 per month.'
-    : `Your free month ends on ${endDateStr}. After that it is ₹599 per month.`;
+    : `Your free trial ends on ${endDateStr}. After that it is ₹599 per month.`;
 
   return (
     <Alert

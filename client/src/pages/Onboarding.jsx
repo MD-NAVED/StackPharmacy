@@ -694,7 +694,7 @@ export default function Onboarding() {
               </AccordionDetails>
             </Accordion>
 
-            {/* Q4: What does it cost after the first month? */}
+            {/* Q4: What does it cost after the 14-day free trial? */}
             <Accordion
               expanded={expandedFaq === 'panel4'}
               onChange={handleFaqChange('panel4')}
@@ -707,12 +707,12 @@ export default function Onboarding() {
             >
               <AccordionSummary expandIcon={<ExpandMoreIcon sx={{ color: '#0F766E' }} />} sx={{ py: 0.5, px: 2 }}>
                 <Typography sx={{ fontWeight: 700, color: '#1E293B', fontSize: '0.95rem' }}>
-                  What does it cost after the first month?
+                  What does it cost after the 14-day free trial?
                 </Typography>
               </AccordionSummary>
               <AccordionDetails sx={{ px: 2, pt: 0, pb: 2 }}>
                 <Typography sx={{ color: '#475569', fontSize: '0.9rem', lineHeight: 1.6 }}>
-                  Your first month is completely free with all features included. After that, it costs {PRICING_MONTHLY.includes('per month') ? PRICING_MONTHLY : `${PRICING_MONTHLY} per month`} with no hidden fees and you can stop anytime.
+                  Your first 14 days are completely free with all features included. After that, it costs {PRICING_MONTHLY.includes('per month') ? PRICING_MONTHLY : `${PRICING_MONTHLY} per month`} with no hidden fees and you can stop anytime.
                 </Typography>
               </AccordionDetails>
             </Accordion>
@@ -797,7 +797,7 @@ export default function Onboarding() {
               '&:hover': { bgcolor: '#0D9488' }
             }}
           >
-            Start Your Free Month
+            Start 14-Day Free Trial
           </Button>
         </Box>
 
@@ -824,7 +824,7 @@ export default function Onboarding() {
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
             <Box>
               <Typography sx={{ fontWeight: 800, color: '#1E293B', fontSize: { xs: '0.9rem', sm: '0.95rem' }, lineHeight: 1.2 }}>
-                Start free — first month free
+                Start free — 14-day trial
               </Typography>
               <Typography variant="caption" sx={{ color: '#64748B', display: 'block', fontSize: '0.74rem' }}>
                 {PRICING_MONTHLY.includes('per month') ? `Then ${PRICING_MONTHLY}` : `Then ${PRICING_MONTHLY} per month`} • Cancel anytime

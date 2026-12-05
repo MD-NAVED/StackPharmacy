@@ -18,7 +18,7 @@ import { useAuth } from '../auth';
 /**
  * Self-service store registration — anyone can register a NEW pharmacy and
  * get their own fully isolated store space (own medicines, bills, khata,
- * users) with a 30-day free trial on the Pro plan. Store owners
+ * users) with a 14-day free trial on the Pro plan. Store owners
  * then create staff logins from Settings → Users inside the app.
  */
 export default function SignUp() {
@@ -68,7 +68,7 @@ export default function SignUp() {
             <BrandMark size={72} sx={{ mb: 1.5, filter: 'drop-shadow(0 8px 18px rgba(0, 77, 64, 0.28))' }} />
             <BrandWordmark variant="light" typographyProps={{ variant: 'h5' }} />
             <Typography variant="body2" color="text.secondary">
-              Register your store — First Month Free (30-Day Trial)
+              Register your store — 14-Day Free Trial
             </Typography>
           </Box>
 
@@ -116,7 +116,7 @@ export default function SignUp() {
               sx={{ mb: 3 }}
             />
             <Button type="submit" variant="contained" size="large" fullWidth startIcon={<LoginIcon />} disabled={busy} sx={{ py: 1.4, fontWeight: 700 }}>
-              {busy ? 'Creating Your Store…' : 'Create Store & Start Free 30-Day Trial'}
+              {busy ? 'Creating Your Store…' : 'Create Store & Start 14-Day Free Trial'}
             </Button>
           </form>
 

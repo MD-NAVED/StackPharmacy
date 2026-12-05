@@ -30,8 +30,8 @@ const FAQ_ITEMS = [
     a: 'Every purchase batch keeps its expiry date. At billing time, StackPharmacy surfaces earliest-expiring stock first and flags items 60 days before expiry.',
   },
   {
-    q: 'What happens after the free first month?',
-    a: `${PRICING_COPY.firstMonth}. No card or UPI mandate required to start — ${PRICING_COPY.monthlyRate.toLowerCase()} if your store decides to continue. ${PRICING_COPY.guarantee}`,
+    q: 'What happens after the 14-day free trial?',
+    a: `${PRICING_COPY.freeTrial}. No card or UPI mandate required to start — ${PRICING_COPY.monthlyRate.toLowerCase()} if your store decides to continue. ${PRICING_COPY.guarantee}`,
   },
 ];
 

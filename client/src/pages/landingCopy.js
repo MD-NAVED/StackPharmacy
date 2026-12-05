@@ -72,7 +72,7 @@ export const FEATURES_COPY = {
 export const PRICING_COPY = {
   title: 'Simple, honest pricing',
   subtitle: 'Clear pricing for every pharmacy owner. No surprises.',
-  firstMonth: 'First month — Free',
+  freeTrial: '14-Day Free Trial',
   monthlyRate: PRICING_MONTHLY.includes('per month') ? `Then ${PRICING_MONTHLY}` : `Then ${PRICING_MONTHLY} per month`,
   guarantee: 'No hidden fees. Cancel anytime.',
   bullets: [
@@ -81,7 +81,7 @@ export const PRICING_COPY = {
     'Daily expiry and low stock alerts',
     'Direct WhatsApp support'
   ],
-  ctaText: 'Start Your Free Month',
+  ctaText: 'Start 14-Day Free Trial',
   ctaLink: '/signup'
 };
 

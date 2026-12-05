@@ -665,7 +665,7 @@ export default function Landing() {
               }}
             >
               <Typography sx={{ fontWeight: 800, fontSize: '0.9rem', letterSpacing: '0.02em' }}>
-                {PRICING_COPY.firstMonth}
+                {PRICING_COPY.freeTrial}
               </Typography>
             </Box>
 

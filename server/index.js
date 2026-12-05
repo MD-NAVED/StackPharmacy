@@ -292,7 +292,7 @@ function ensureSchema() {
           status VARCHAR(50) NOT NULL DEFAULT 'trial',
           tier VARCHAR(20) NOT NULL DEFAULT 'starter',
           price_per_month NUMERIC(10, 2) NOT NULL DEFAULT 999.00,
-          trial_ends_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + interval '30 days'),
+          trial_ends_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + interval '14 days'),
           subscription_ends_at TIMESTAMPTZ,
           total_bills INTEGER NOT NULL DEFAULT 0,
           total_medicines INTEGER NOT NULL DEFAULT 0,
@@ -376,6 +376,7 @@ function ensureSchema() {
       // Unified Pro Plan Model (₹599/mo) — all tenants run on Pro with all features unlocked
       await pool.query("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS tier VARCHAR(20) NOT NULL DEFAULT 'pro'");
       await pool.query("UPDATE tenants SET tier = 'pro'");
+      await pool.query("ALTER TABLE tenants ALTER COLUMN trial_ends_at SET DEFAULT (CURRENT_TIMESTAMP + interval '14 days')");
 
       // Refer & Earn ecosystem columns & ledger
       await pool.query('ALTER TABLE tenants ADD COLUMN IF NOT EXISTS referral_code VARCHAR(50)');
@@ -471,7 +472,7 @@ function requireAuth(req, res, next) {
         });
       }
       // Kill-switch: only a store explicitly suspended by the platform admin is blocked.
-      // Day 31+ trial expiration NEVER locks store data. Everything keeps working.
+      // Day 15+ trial expiration NEVER locks store data. Everything keeps working.
       const openPath = req.path.startsWith('/api/auth') || req.path.startsWith('/api/billing');
       if (!openPath && !row.platform_admin && row.store_id) {
         const st = row.tenant_status;
@@ -560,16 +561,16 @@ app.post('/api/auth/signup', async (req, res, next) => {
     // Optional referral code: if valid, grant bonus 7 days and link referrer
     const refCode = String(referral_code || '').trim().toUpperCase();
     let referrerTenantId = null;
-    let trialDays = 30; // 30 days full access free trial
+    let trialDays = 14; // 14-day full access free trial
     if (refCode) {
       const refRow = (await pool.query('SELECT id FROM tenants WHERE UPPER(referral_code) = $1', [refCode])).rows[0];
       if (refRow) {
         referrerTenantId = refRow.id;
-        trialDays = 37; // Bonus 7 days for using referral code (37 days)!
+        trialDays = 21; // Bonus 7 days for using referral code (14 + 7 = 21 days)!
       }
     }
 
-    // 1. Create the store (tenant) with trial (30 days, or 37 with referral) on Pro tier.
+    // 1. Create the store (tenant) with trial (14 days, or 21 with referral) on Pro tier.
     const tenantRes = (await pool.query(
       `INSERT INTO tenants (store_name, owner_name, phone, plan, status, tier, trial_ends_at, referred_by_tenant_id)
        VALUES ($1, $2, $3, 'trial', 'trial', 'pro', now() + make_interval(days => $4::int), $5)

@@ -116,14 +116,14 @@ assert(cleanHtml.includes('Do I need internet to use it?'), 'Must include Q2');
 assert(cleanHtml.includes('You need a small internet connection. Scanning uses very little data.'), 'Q2 must give honest offline answer');
 assert(cleanHtml.includes('What if the scan does not read my bill?'), 'Must include Q3');
 assert(cleanHtml.includes('You can enter items manually with one tap'), 'Q3 must explain manual fallback');
-assert(cleanHtml.includes('What does it cost after the first month?'), 'Must include Q4');
+assert(cleanHtml.includes('What does it cost after the 14-day free trial?'), 'Must include Q4');
 assert(cleanHtml.includes('Who do I contact if I need help?'), 'Must include Q5');
 assert(cleanHtml.includes('Made for pharmacy owners across India.'), 'Must include honest tagline');
 console.log('  PASS: All 5 FAQ questions and honest answers verified');
 
 // Section 5 Tests
 console.log('\\n=== TEST 6: Section 5 — Sticky Bottom CTA Bar ===');
-assert(cleanHtml.includes('Start free — first month free'), 'Must include "Start free — first month free"');
+assert(cleanHtml.includes('Start free — 14-day trial'), 'Must include "Start free — 14-day trial"');
 assert(cleanHtml.includes('href="/signup"'), 'Must link to /signup');
 assert(cleanHtml.includes('href="/login"'), 'Must link to /login');
 assert(cleanHtml.includes('wa.me/' + branding.SUPPORT_WHATSAPP_NUMBER), 'Must include real WhatsApp link');

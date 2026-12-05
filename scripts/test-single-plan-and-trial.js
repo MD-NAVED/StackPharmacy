@@ -2,8 +2,8 @@
  * Verification test suite for:
  * 1. Single Pro Plan Pricing (₹599/mo, ₹4,999/yr)
  * 2. Un-gated AI Scan Pipeline (no 402 feature_locked for any account)
- * 3. Trial-flow & Day 31+ NO LOCKOUT (expired trial never locks store data)
- * 4. Client-side TrialBanner (Day 1-24 hidden, Day 25-30 warning, Day 31+ expired banner)
+ * 3. Trial-flow & Day 15+ NO LOCKOUT (expired trial never locks store data)
+ * 4. Client-side TrialBanner (Day 1-9 hidden, Day 10-14 warning, Day 15+ expired banner)
  */
 const assert = require('assert');
 const path = require('path');
@@ -68,9 +68,9 @@ async function run() {
     console.log('  ✓ PASS: GET /api/billing/plans exposes ONLY Pro Monthly (₹599) and Pro Yearly (₹4,999)\n');
 
     // -------------------------------------------------------------------------
-    // TEST 2: Signup Flow -> Baseline 30-day trial on Pro tier
+    // TEST 2: Signup Flow -> Baseline 14-day trial on Pro tier
     // -------------------------------------------------------------------------
-    console.log('TEST 2: Verifying Signup creates 30-day trial on Pro tier');
+    console.log('TEST 2: Verifying Signup creates 14-day trial on Pro tier');
     const testPhone = '99' + Math.floor(10000000 + Math.random() * 90000000);
     const testUsername = 'chem_' + Date.now();
     const signupRes = await fetch(`${baseUrl}/api/auth/signup`, {
@@ -92,8 +92,8 @@ async function run() {
 
     const trialDaysLeft = Math.ceil((new Date(signupData.user.trialEndsAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
     console.log(`  Created user: ${testUsername}, Tier: ${signupData.user.tier}, Trial ends in: ${trialDaysLeft} days`);
-    assert(trialDaysLeft >= 29 && trialDaysLeft <= 31, 'Trial duration must be 30 days');
-    console.log('  ✓ PASS: New store created with 30-day trial on Pro tier\n');
+    assert(trialDaysLeft >= 13 && trialDaysLeft <= 15, 'Trial duration must be 14 days');
+    console.log('  ✓ PASS: New store created with 14-day trial on Pro tier\n');
 
     const sessionToken = signupData.token;
     const storeId = signupData.user.store_id;
@@ -123,16 +123,16 @@ async function run() {
     console.log('  ✓ PASS: AI Scan is 100% UN-GATED — non-Elite / all accounts reach scanner directly\n');
 
     // -------------------------------------------------------------------------
-    // TEST 4: Day 31+ Trial Expiration & NO DATA LOCKOUT Test
+    // TEST 4: Day 15+ Trial Expiration & NO DATA LOCKOUT Test
     // -------------------------------------------------------------------------
-    console.log('TEST 4: Proving Day 31+ Expired Trial NEVER locks data (zero 403 subscription_locked)');
-    // Manually expire the tenant trial in database: set trial_ends_at to 2 days ago (Day 32)
+    console.log('TEST 4: Proving Day 15+ Expired Trial NEVER locks data (zero 403 subscription_locked)');
+    // Manually expire the tenant trial in database: set trial_ends_at to 2 days ago (Day 16)
     await pool.query(
       `UPDATE tenants SET trial_ends_at = now() - interval '2 days', status = 'trial' WHERE id = $1`,
       [storeId]
     );
 
-    // 4a. Can the user log in on Day 31+?
+    // 4a. Can the user log in on Day 15+?
     const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -141,26 +141,26 @@ async function run() {
         password: 'password123',
       }),
     });
-    console.log(`  Login attempt on expired trial (Day 32) returned HTTP ${loginRes.status}`);
+    console.log(`  Login attempt on expired trial (Day 16) returned HTTP ${loginRes.status}`);
     assert.strictEqual(loginRes.status, 200, 'Expired trial user MUST be able to log in (no lockout)');
     const loginData = await loginRes.json();
     assert(loginData.token, 'Login must yield valid session token');
     const expiredToken = loginData.token;
 
-    // 4b. Can the user read stock, settings, and counter data on Day 31+?
+    // 4b. Can the user read stock, settings, and counter data on Day 15+?
     const settingsRes = await fetch(`${baseUrl}/api/settings`, {
       headers: { 'Authorization': `Bearer ${expiredToken}` }
     });
-    assert.strictEqual(settingsRes.status, 200, 'Day 31+ store must be able to read settings');
+    assert.strictEqual(settingsRes.status, 200, 'Day 15+ store must be able to read settings');
     console.log('  ✓ Read /api/settings: HTTP 200 OK');
 
     const stockRes = await fetch(`${baseUrl}/api/medicines`, {
       headers: { 'Authorization': `Bearer ${expiredToken}` }
     });
-    assert.strictEqual(stockRes.status, 200, 'Day 31+ store must be able to read medicines');
+    assert.strictEqual(stockRes.status, 200, 'Day 15+ store must be able to read medicines');
     console.log('  ✓ Read /api/medicines: HTTP 200 OK');
 
-    // 4c. Can the user add medicines / update inventory on Day 31+?
+    // 4c. Can the user add medicines / update inventory on Day 15+?
     const addMedRes = await fetch(`${baseUrl}/api/medicines`, {
       method: 'POST',
       headers: {
@@ -176,10 +176,10 @@ async function run() {
         gst_rate: 12,
       }),
     });
-    assert.strictEqual(addMedRes.status, 200, 'Day 31+ store must be able to write medicines (inventory keeps working)');
+    assert.strictEqual(addMedRes.status, 200, 'Day 15+ store must be able to write medicines (inventory keeps working)');
     console.log('  ✓ Write /api/medicines: HTTP 200 OK');
 
-    // 4d. Can the user use the AI scan endpoint on Day 31+?
+    // 4d. Can the user use the AI scan endpoint on Day 15+?
     const expiredScanRes = await fetch(`${baseUrl}/api/purchases/scan-invoice`, {
       method: 'POST',
       headers: {
@@ -188,9 +188,9 @@ async function run() {
       },
       body: JSON.stringify({})
     });
-    assert.notStrictEqual(expiredScanRes.status, 403, 'Day 31+ store must NOT receive 403 subscription_locked');
-    console.log('  ✓ Access /api/purchases/scan-invoice on Day 31+: HTTP', expiredScanRes.status, '(no subscription_locked)');
-    console.log('  ✓ PASS: Day 31+ NEVER locks store data. All operations function completely.\n');
+    assert.notStrictEqual(expiredScanRes.status, 403, 'Day 15+ store must NOT receive 403 subscription_locked');
+    console.log('  ✓ Access /api/purchases/scan-invoice on Day 15+: HTTP', expiredScanRes.status, '(no subscription_locked)');
+    console.log('  ✓ PASS: Day 15+ NEVER locks store data. All operations function completely.\n');
 
     // -------------------------------------------------------------------------
     // TEST 5: Client-Side TrialBanner Lifecycle & Messaging Verification
@@ -207,15 +207,15 @@ async function run() {
 
     // Lifecycle check
     const now = Date.now();
-    const day10User = { tenantStatus: 'trial', trialEndsAt: new Date(now + 20 * 86400000).toISOString() };
-    const day26User = { tenantStatus: 'trial', trialEndsAt: new Date(now + 4 * 86400000).toISOString() };
-    const day32User = { tenantStatus: 'trial', trialEndsAt: new Date(now - 2 * 86400000).toISOString() };
+    const day5User = { tenantStatus: 'trial', trialEndsAt: new Date(now + 9 * 86400000).toISOString() };
+    const day11User = { tenantStatus: 'trial', trialEndsAt: new Date(now + 3 * 86400000).toISOString() };
+    const day16User = { tenantStatus: 'trial', trialEndsAt: new Date(now - 2 * 86400000).toISOString() };
 
-    assert.strictEqual(getTrialDaysRemaining(day10User) > 5, true, 'Day 10 has > 5 days left (banner hidden)');
-    assert.strictEqual(getTrialDaysRemaining(day26User) <= 5 && getTrialDaysRemaining(day26User) > 0, true, 'Day 26 has <= 5 days left (banner shown)');
-    assert.strictEqual(isTrialExpired(day32User), true, 'Day 32 trial is expired (banner shown, no lockout)');
+    assert.strictEqual(getTrialDaysRemaining(day5User) > 5, true, 'Day 5 has > 5 days left (banner hidden)');
+    assert.strictEqual(getTrialDaysRemaining(day11User) <= 5 && getTrialDaysRemaining(day11User) > 0, true, 'Day 11 has <= 5 days left (banner shown)');
+    assert.strictEqual(isTrialExpired(day16User), true, 'Day 16 trial is expired (banner shown, no lockout)');
 
-    console.log('  ✓ PASS: TrialBanner lifecycle verified: Day 1-24 silent, Day 25-30 warning, Day 31+ expired banner with zero lockout\n');
+    console.log('  ✓ PASS: TrialBanner lifecycle verified: Day 1-9 silent, Day 10-14 warning, Day 15+ expired banner with zero lockout\n');
 
     console.log('🎉 ALL PRO PLAN & TRIAL FLOW ACCEPTANCE TESTS PASSED!\n');
     process.exit(0);

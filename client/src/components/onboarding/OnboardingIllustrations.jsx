@@ -2,7 +2,7 @@ import React from 'react';
 
 /**
  * Step 1: Create your free account
- * Visual: Phone screen showing account sign up with store name and 1-month free badge.
+ * Visual: Phone screen showing account sign up with store name and 14-day free trial badge.
  */
 export function Step1RegisterSvg() {
   return (
@@ -45,13 +45,13 @@ export function Step1RegisterSvg() {
       {/* Home bar */}
       <rect x="140" y="176" width="40" height="3" rx="1.5" fill="#CBD5E1" />
 
-      {/* Floating Badge: 1 Month Free */}
+      {/* Floating Badge: 14 Days Free */}
       <g transform="translate(180, 26)">
         <rect width="110" height="30" rx="15" fill="#0F766E" stroke="#FFFFFF" strokeWidth="2" filter="drop-shadow(0px 4px 6px rgba(15, 118, 110, 0.25))" />
         <circle cx="18" cy="15" r="9" fill="#F0FDFA" />
         <path d="M14 15 L17 18 L23 12" fill="none" stroke="#0F766E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         <text x="64" y="19" fill="#FFFFFF" fontSize="10" fontWeight="700" textAnchor="middle" fontFamily="system-ui, sans-serif">
-          1 Month Free
+          14 Days Free
         </text>
       </g>
     </svg>
