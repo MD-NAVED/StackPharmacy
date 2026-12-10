@@ -31,7 +31,7 @@ const app = express();
 const allowedOrigins = [
   'http://localhost:5173',           // Vite dev server
   'http://localhost:3001',           // Local dev (server serves client)
-  'http://localhost:3002',           // Local dev (medistock-admin)
+  'http://localhost:3002',           // Local dev (StackPharmacy CRM)
   'http://localhost:3000',           // Next.js default port
   'http://localhost',                // Capacitor Android WebView (default scheme, no port)
   'https://localhost',               // Capacitor Android WebView (default scheme)
