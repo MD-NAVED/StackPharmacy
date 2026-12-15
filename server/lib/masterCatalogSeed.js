@@ -148,6 +148,8 @@ const STARTER_MASTER_CATALOG = [
   { name: 'OneTouch Select Plus Strips 50s', company: 'LifeScan', category: 'surgical', type: 'Other', salt: 'Blood Glucose Test Strips', hsn_code: '3822', gst_rate: 12, mrp: 1245.00 },
   { name: 'Prega News Pregnancy Test Kit', company: 'Mankind Pharma', category: 'surgical', type: 'Other', salt: 'hCG Urine Rapid Detection Card', hsn_code: '3822', gst_rate: 12, mrp: 60.00 },
   { name: 'Hansaplast Washproof Bandages 20s', company: 'Beiersdorf', category: 'surgical', type: 'Other', salt: 'First Aid Adhesive Bandages', hsn_code: '3005', gst_rate: 12, mrp: 65.00 },
+  { name: 'Surgical Face Mask 3-Ply', company: '3M', category: 'surgical', type: 'Other', salt: '3-Ply Meltblown Protective Mask', hsn_code: '6307', gst_rate: 5, mrp: 100.00 },
+  { name: 'Face Mask (pack of 10)', company: 'Generic', category: 'surgical', type: 'Other', salt: 'Protective 3-Ply Disposable Mask', hsn_code: '6307', gst_rate: 5, mrp: 100.00 },
 ];
 
 function guessCategoryFromMedicine({ name, type, hsn_code }) {
@@ -164,9 +166,11 @@ function guessCategoryFromMedicine({ name, type, hsn_code }) {
   return 'medicine';
 }
 
-async function seedStarterMasterCatalog(pool) {
-  const { rows } = await pool.query('SELECT COUNT(*)::int AS c FROM master_catalog');
-  if (rows[0].c > 0) return 0;
+async function seedStarterMasterCatalog(pool, { syncNew = false } = {}) {
+  if (!syncNew) {
+    const { rows } = await pool.query('SELECT COUNT(*)::int AS c FROM master_catalog');
+    if (rows[0].c > 0) return 0;
+  }
 
   const names = [];
   const companies = [];
@@ -295,8 +299,8 @@ async function matchItemsAgainstMasterCatalog(pool, rawItems = []) {
       if (words.length > 0 && matchedWords === words.length) score += 25;
       if (conflict) score -= 35;
 
-      // Require at least one meaningful drug/product word match (>= 30 single or >= 45 total)
-      if (score >= 45 && !conflict && score > bestScore) {
+      // Require strong multi-token / product match (>= 55) so generic form+unit alone doesn't false-match
+      if (score >= 55 && !conflict && score > bestScore) {
         bestScore = score;
         best = c;
       }

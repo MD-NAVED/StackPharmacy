@@ -284,7 +284,7 @@ async function createSession(userId) {
 // migrates pre-existing single-tenant data into one default store. Runs once
 // at boot; requireAuth awaits it so no request ever sees a half-migrated DB.
 // ---------------------------------------------------------------------------
-const SCHEMA_VERSION = '2026-12-15-v2';
+const SCHEMA_VERSION = '2026-12-15-v3';
 let schemaReadyPromise = null;
 function ensureSchema() {
   if (!schemaReadyPromise) {
@@ -473,7 +473,7 @@ function ensureSchema() {
       await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_master_catalog_name_company ON master_catalog (lower(name), lower(company))');
       await pool.query("CREATE INDEX IF NOT EXISTS idx_master_catalog_barcode ON master_catalog (barcode) WHERE barcode <> ''");
       await pool.query('CREATE INDEX IF NOT EXISTS idx_master_catalog_name ON master_catalog (lower(name))');
-      await seedStarterMasterCatalog(pool);
+      await seedStarterMasterCatalog(pool, { syncNew: true });
 
       await pool.query(`
         CREATE TABLE IF NOT EXISTS invoice_scan_cache (
@@ -1281,14 +1281,28 @@ function validateParsedItems(items, billTotal, taxableTotal = 0) {
       }
     }
 
-    // 4. Amount ≈ qty × rate (or after explicit discount %)
+    // 4. Amount ≈ qty × rate (supports % discount, flat ₹ discount, and per-line GST-inclusive amounts)
     if (item.qty != null && item.rate != null && item.amount != null) {
-      const expected = Number(item.qty) * Number(item.rate);
+      const qty = Number(item.qty);
+      const rate = Number(item.rate);
+      const expected = qty * rate;
       const disc = Number(item.discount_pct || 0);
-      const expectedDisc = disc > 0 ? expected * (1 - disc / 100) : expected;
+      const taxPct = item.tax_pct !== null && item.tax_pct !== undefined && item.tax_pct !== '' ? Number(item.tax_pct) : null;
+      const taxableCandidates = [expected];
+      if (disc > 0) {
+        taxableCandidates.push(expected * (1 - disc / 100));
+        taxableCandidates.push(Math.max(0, expected - disc));
+        taxableCandidates.push(Math.max(0, (rate - disc) * qty));
+      }
+      const taxRates = taxPct !== null && Number.isFinite(taxPct) && taxPct >= 0
+        ? [0, taxPct]
+        : [0, 5, 12, 18];
       const actual = Number(item.amount);
-      const tolerance = Math.max(expected * 0.02, 1);
-      if (Math.abs(actual - expected) > tolerance && Math.abs(actual - expectedDisc) > tolerance) {
+      const tolerance = Math.max(Math.max(expected, actual) * 0.025, 1.5);
+      const validMatch = taxableCandidates.some((base) =>
+        taxRates.some((gst) => Math.abs(actual - base * (1 + gst / 100)) <= tolerance)
+      );
+      if (!validMatch) {
         issues.push(`amount ₹${actual} ≠ qty(${item.qty}) × rate(₹${item.rate}) = ₹${expected.toFixed(2)}`);
       }
     }
@@ -1410,7 +1424,7 @@ const scanInvoiceHandler = async (req, res, next) => {
         } catch { /* non-blocking cache lookup */ }
       }
 
-      const prompt = `You are given a PHOTO of a thermal-printed or laser-printed purchase bill from an Indian medicine distributor. Extract every medicine line item: name (as printed), batch number (batch_number), expiry date (expiry as MM/YYYY e.g. Dec 2026 -> 12/2026), quantity (qty), unit/pack if visible, mrp if printed, rate, discount percentage if printed (discount_pct), and net taxable line amount (amount). Rules: Output STRICT JSON only: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"mrp":0.0,"rate":0.0,"discount_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}. Copy names EXACTLY as printed. If a field is unreadable use null. If the whole bill is unreadable return {"items":[],"error":"unreadable_bill"}. Never invent items not visible on the bill.`;
+      const prompt = `You are given a PHOTO of a thermal-printed or laser-printed purchase bill from an Indian medicine distributor. Extract every medicine line item: name (as printed), HSN/SAC code if printed (hsn_code), batch number (batch_number), expiry date (expiry as MM/YYYY e.g. Dec 2026 -> 12/2026), quantity (qty), unit/pack if visible, mrp if printed, rate, discount percentage or flat discount if printed (discount_pct), tax/GST percentage if printed per line (tax_pct), and line amount (amount). Also preserve exact invoice number slashes/dashes (bill_no, e.g. 0001/25-26). Rules: Output STRICT JSON only: {"items":[{"name":"...","hsn_code":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"mrp":0.0,"rate":0.0,"discount_pct":0.0,"tax_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}. Copy names EXACTLY as printed. If a field is unreadable use null. If the whole bill is unreadable return {"items":[],"error":"unreadable_bill"}. Never invent items not visible on the bill.`;
 
       // ─── PRIMARY AI ENGINE: NVIDIA NIM (Qwen4 35B Vision) + Hedged Gemini + MiniMax Backup ───
       logScanDebug('PRIMARY_AI_CALL', { provider: 'nvidia', engine: 'nvidia:qwen4-35b-a3b', mimeType });

@@ -16,7 +16,7 @@ const MODEL_M1_PARSE = 'qwen/qwen4-35b-a3b';
 const MODEL_M2_VISION = 'minimaxai/minimax-m3.1-flash';
 const MODEL_M2_ALT = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
 const GEMINI_VISION_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash'];
-const DEFAULT_BILL_PROMPT = 'You are given a PHOTO of a thermal-printed purchase bill from an Indian medicine distributor. Extract every medicine line item as STRICT JSON: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"mrp":0.0,"rate":0.0,"discount_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}.';
+const DEFAULT_BILL_PROMPT = 'You are given a PHOTO of a thermal-printed or laser-printed purchase bill from an Indian medicine distributor. Extract every medicine line item as STRICT JSON: {"items":[{"name":"...","hsn_code":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"mrp":0.0,"rate":0.0,"discount_pct":0.0,"tax_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}.';
 
 // Fallback key ensures production serverless never fails if Vercel env injection is delayed
 const DEFAULT_NVIDIA_API_KEY = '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';
@@ -400,16 +400,31 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
     const mrp = toBoundedNumber(item.mrp, 0, 100000);
     let rate = toBoundedNumber(item.rate ?? item.price ?? item.buy_price, 0, 100000);
     const amount = toBoundedNumber(item.amount ?? item.net_amount ?? item.taxable_value ?? item.total, 0, 10000000);
-    const discountPct = toBoundedNumber(item.discount_pct ?? item.discount ?? item.disc, 0, 99);
-    // Reconcile trade-discounted lines: if net line amount is lower than qty * gross rate,
-    // use the true net unit cost so stock valuation and sanity checks stay accurate.
+    const discountPct = toBoundedNumber(item.discount_pct ?? item.discount ?? item.disc, 0, 10000);
+    const taxPct = toBoundedNumber(item.tax_pct ?? item.gst_rate ?? item.gst ?? item.tax, 0, 50);
+    const rawHsn = item.hsn_code ?? item.hsn;
+    const hsnCode = rawHsn ? String(rawHsn).replace(/[^A-Za-z0-9]/g, '').slice(0, 12) : null;
+    // Reconcile trade-discounted or GST-inclusive lines without misreading pre-tax amounts as discounted
     if (qty > 0 && rate > 0 && amount > 0) {
       const gross = qty * rate;
-      const expectedNet = discountPct != null ? gross * (1 - discountPct / 100) : null;
-      const matchesExplicitDisc = expectedNet !== null && Math.abs(amount - expectedNet) <= Math.max(gross * 0.02, 1);
-      const plausibleTradeDisc = amount < gross * 0.985 && amount >= gross * 0.4;
-      if (matchesExplicitDisc || plausibleTradeDisc) {
-        rate = Number((amount / qty).toFixed(2));
+      const matchesGrossDirectly = Math.abs(amount - gross) <= Math.max(gross * 0.02, 1);
+      if (!matchesGrossDirectly) {
+        const taxFactor = taxPct != null && taxPct > 0 ? (1 + taxPct / 100) : 1;
+        const withTax = taxFactor > 1 ? gross * taxFactor : gross;
+        const matchesGrossWithTax = taxFactor > 1 && Math.abs(amount - withTax) <= Math.max(withTax * 0.02, 1);
+        if (!matchesGrossWithTax) {
+          const preTaxAmount = taxFactor > 1 && amount > gross * 0.9 ? (amount / taxFactor) : amount;
+          const expectedPctDisc = discountPct != null && discountPct <= 99 ? gross * (1 - discountPct / 100) : null;
+          const expectedFlatLine = discountPct != null ? Math.max(0, gross - discountPct) : null;
+          const expectedFlatUnit = discountPct != null ? Math.max(0, (rate - discountPct) * qty) : null;
+          const matchesPct = expectedPctDisc !== null && Math.abs(preTaxAmount - expectedPctDisc) <= Math.max(gross * 0.02, 1);
+          const matchesFlat = (expectedFlatLine !== null && Math.abs(preTaxAmount - expectedFlatLine) <= Math.max(gross * 0.02, 1)) ||
+            (expectedFlatUnit !== null && Math.abs(preTaxAmount - expectedFlatUnit) <= Math.max(gross * 0.02, 1));
+          const plausibleTradeDisc = preTaxAmount < gross * 0.985 && preTaxAmount >= gross * 0.4;
+          if (matchesPct || matchesFlat || plausibleTradeDisc) {
+            rate = Number((preTaxAmount / qty).toFixed(2));
+          }
+        }
       }
     }
     const name = String(item.name || item.medicine_name || item.item_name || item.product || '').trim();
@@ -428,6 +443,8 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
       quantity: qty,
       free_quantity: toBoundedNumber(item.free_quantity ?? item.free, 0, 10000),
       discount_pct: discountPct,
+      tax_pct: taxPct,
+      hsn_code: hsnCode,
       mrp,
       rate,
       amount,

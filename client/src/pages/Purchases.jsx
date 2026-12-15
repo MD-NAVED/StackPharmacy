@@ -40,6 +40,7 @@ function guessMedicineType(name) {
   if (/\b(inj|injection|vial)\b/i.test(s)) return 'Injection';
   if (/\bdrop(?:s)?\b/i.test(s)) return 'Drops';
   if (/\b(powder|sachet)\b/i.test(s)) return 'Powder';
+  if (/\b(mask|glove|gloves|bandage|strip|syringe|gauze|kit|spray|soap|wash|shampoo)\b/i.test(s)) return 'Other';
   return 'Tablet';
 }
 
@@ -304,6 +305,8 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         matchedName: it.matchedName || '',
         rawLine: it.rawLine || '',
         mrp: it.mrp || '',
+        hsn_code: it.hsn_code || '',
+        gst_rate: it.gst_rate ?? null,
         catalog_match: it.catalog_match || null,
         batch_number: it.batch_number || defaultBatch(),
         expiry_date: it.expiry_date || defaultExpiry(),
@@ -494,11 +497,11 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       company: cm?.company || '',
       type: cm?.type || guessMedicineType(cleanName),
       salt: cm?.salt || '',
-      hsn_code: cm?.hsn_code || '',
+      hsn_code: cm?.hsn_code || line?.hsn_code || '',
       barcode: cm?.barcode || '',
       buy_price: buyVal,
       sell_price: mrpVal,
-      gst_rate: cm?.gst_rate != null ? cm.gst_rate : 12,
+      gst_rate: cm?.gst_rate != null ? cm.gst_rate : (line?.gst_rate != null ? line.gst_rate : 12),
       fromCatalog: Boolean(cm),
     });
   };

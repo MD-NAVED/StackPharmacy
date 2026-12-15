@@ -695,6 +695,8 @@ export async function parseInvoiceViaServer(base64Image, medicinesList, options 
         free_quantity: item.free_quantity !== null && item.free_quantity !== undefined ? String(item.free_quantity) : '',
         buy_price: rateStr,
         mrp: mrpStr,
+        hsn_code: item.hsn_code ? String(item.hsn_code) : '',
+        gst_rate: item.tax_pct !== undefined && item.tax_pct !== null ? Number(item.tax_pct) : null,
         catalog_match: item.catalog_match || null,
         rawLine: `${itemName} ${item.batch_number || ''} ${item.expiry || ''} ${qtyStr} ${rateStr}`.trim(),
         serverStatus: serverStatus || 'ready',
