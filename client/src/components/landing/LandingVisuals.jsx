@@ -96,7 +96,7 @@ export function HeroPhoneMockupSvg({ sx = {} }) {
         <rect x="68" y="5" width="140" height="22" rx="11" fill="#0F766E" filter="drop-shadow(0 2px 4px rgba(15,118,110,0.3))" />
         <circle cx="82" cy="16" r="4" fill="#2DD4BF" />
         <text x="94" y="20" fill="#FFFFFF" fontSize="9.5" fontWeight="700" fontFamily="sans-serif">
-          AI Bill Reading
+          Smart Bill Reading
         </text>
       </g>
 

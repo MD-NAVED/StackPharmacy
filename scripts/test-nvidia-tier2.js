@@ -282,11 +282,11 @@ async function run() {
 
     // Verify Purchases.jsx banner and fallback handling
     const purchasesCode = fs.readFileSync(path.resolve(__dirname, '../client/src/pages/Purchases.jsx'), 'utf8');
-    assert(purchasesCode.includes('Extracted by AI (cloud backup) — please verify before saving.'), 'Must include honest NVIDIA cloud backup banner');
-    assert(purchasesCode.includes('Offline OCR used — fields may be wrong. Verify carefully.'), 'Must include honest Tesseract offline banner');
-    console.log('✓ Verified Purchases.jsx honest banners:');
-    console.log('  - Cloud backup banner: "Extracted by AI (cloud backup) — please verify before saving."');
-    console.log('  - Offline OCR banner: "Offline OCR used — fields may be wrong. Verify carefully."');
+    assert(purchasesCode.includes('Extracted from bill — please verify medicine match, expiry & rate before saving.'), 'Must include clean extracted-from-bill banner');
+    assert(purchasesCode.includes('Offline scan used — fields may need correction. Verify carefully before saving.'), 'Must include honest offline fallback banner');
+    console.log('✓ Verified Purchases.jsx clean banners (no AI/model labels):');
+    console.log('  - Extracted banner: "Extracted from bill — please verify medicine match, expiry & rate before saving."');
+    console.log('  - Offline banner: "Offline scan used — fields may need correction. Verify carefully before saving."');
     console.log('✓ A3 PASSED: clean 503 triggers tesseract path + honest banner verified in ' + durationA3.toFixed(2) + 's (<36s)\n');
   } finally {
     serverA3.kill();

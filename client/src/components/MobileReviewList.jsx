@@ -105,15 +105,6 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
             <Typography variant="subtitle2" sx={{ fontWeight: 'bold' }}>
               Total: {fmt(totalAmount)}
             </Typography>
-            {(scanEngine && scanEngine.startsWith('nvidia:')) && (
-              <Chip size="small" label={`🛡️ ${scanEngine}`} sx={{ bgcolor: '#e8f5e9', color: '#2e7d32', fontWeight: 700, height: 22, fontSize: 10 }} />
-            )}
-            {(scanEngine && scanEngine.includes('gemini')) && (
-              <Chip size="small" label={`✨ ${scanEngine}`} sx={{ bgcolor: '#f3e5f5', color: '#7b1fa2', fontWeight: 700, height: 22, fontSize: 10 }} />
-            )}
-            {(scanEngine && (scanEngine.includes('tesseract') || scanEngine.includes('fallback'))) && (
-              <Chip size="small" label="⚠️ Offline OCR (tesseract)" sx={{ bgcolor: '#fff3e0', color: '#e65100', fontWeight: 600, height: 22, fontSize: 10 }} />
-            )}
           </Box>
           {(counts['needs-fix'] > 0 || counts['verify'] > 0) && (
             <Button size="small" variant="outlined" color="error" onClick={jumpToNextIssue} endIcon={<ExpandMoreIcon />}>
@@ -210,8 +201,13 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
                   <Autocomplete
                     size="small" options={medicines} value={med || null} fullWidth
                     onChange={(e, v) => {
-                       // clear lowConfidence if they explicitly selected something
-                       setLine(i, { medicine_id: v ? v.id : null, buy_price: v ? String(v.buy_price) : item.buy_price, candidates: [], lowConfidence: false });
+                       // clear lowConfidence if they explicitly selected something; preserve scanned bill rate if present
+                       setLine(i, {
+                         medicine_id: v ? v.id : null,
+                         buy_price: item.buy_price ? item.buy_price : (v ? String(v.buy_price) : ''),
+                         candidates: [],
+                         lowConfidence: false
+                       });
                     }}
                     getOptionLabel={(o) => `${o.name} — ${o.company}`}
                     renderInput={(p) => (
@@ -237,7 +233,7 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
                           label={`${c.name} (${c.company || 'Generic'})`}
                           onClick={() => setLine(i, {
                             medicine_id: c.id,
-                            buy_price: c.buy_price ? String(c.buy_price) : item.buy_price,
+                            buy_price: item.buy_price ? item.buy_price : (c.buy_price ? String(c.buy_price) : ''),
                             candidates: [],
                             lowConfidence: false
                           })}
@@ -251,20 +247,20 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
                     <TextField size="small" label="Batch # *" value={item.batch_number}
                       error={scannedNotice && !item.batch_number.trim()}
                       helperText={scannedNotice && !item.batch_number.trim() ? 'Please verify' : ''}
-                      onChange={(e) => setLine(i, { batch_number: e.target.value })} placeholder="e.g. AB1234" />
+                      onChange={(e) => setLine(i, { batch_number: e.target.value, serverStatus: 'ready', serverIssues: [] })} placeholder="e.g. AB1234" />
                     <TextField size="small" label="Expiry *" type="date" value={item.expiry_date}
                       error={scannedNotice && !/^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date)}
                       helperText={scannedNotice && !/^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date) ? 'Please verify' : ''}
                       InputLabelProps={{ shrink: true }}
-                      onChange={(e) => setLine(i, { expiry_date: e.target.value })} />
+                      onChange={(e) => setLine(i, { expiry_date: e.target.value, serverStatus: 'ready', serverIssues: [] })} />
                     <TextField size="small" label="Qty *" type="number" value={item.quantity}
                       error={scannedNotice && !(Number(item.quantity) > 0)}
                       helperText={scannedNotice && !(Number(item.quantity) > 0) ? 'Please verify' : ''}
-                      inputProps={{ min: 1 }} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                      inputProps={{ min: 1 }} onChange={(e) => setLine(i, { quantity: e.target.value, serverStatus: 'ready', serverIssues: [] })} />
                     <TextField size="small" label="Buy Price (₹) *" type="number" value={item.buy_price}
                       error={scannedNotice && !(Number(item.buy_price) >= 0 && item.buy_price !== '')}
                       helperText={scannedNotice && !(Number(item.buy_price) >= 0 && item.buy_price !== '') ? 'Please verify' : ''}
-                      inputProps={{ min: 0, step: '0.01' }} onChange={(e) => setLine(i, { buy_price: e.target.value })} />
+                      inputProps={{ min: 0, step: '0.01' }} onChange={(e) => setLine(i, { buy_price: e.target.value, serverStatus: 'ready', serverIssues: [] })} />
                   </Box>
                 </Box>
               </Collapse>

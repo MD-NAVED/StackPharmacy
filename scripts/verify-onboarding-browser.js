@@ -83,7 +83,7 @@ async function run() {
       'Step 2',
       'Take a photo of a purchase bill',
       'Step 3',
-      'AI reads the bill and fills in the items',
+      'Smart scan reads the bill and fills in the items',
       'Step 4',
       'Check and save — stock updates in seconds',
       'Step 5',

@@ -333,6 +333,40 @@ function toBoundedNumber(val, min, max) {
   return n;
 }
 
+const MONTH_MAP = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', sept: '09', oct: '10', nov: '11', dec: '12',
+};
+
+function normalizeExpiryStr(raw) {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}(-\d{2})?$/.test(s)) return s;
+  const numMY = s.match(/^(\d{1,2})[\/\-\.](\d{2,4})$/);
+  if (numMY) {
+    const m = numMY[1].padStart(2, '0');
+    const y = numMY[2].length === 2 ? '20' + numMY[2] : numMY[2];
+    if (Number(m) >= 1 && Number(m) <= 12) return `${m}/${y}`;
+  }
+  const txtMY = s.match(/^([A-Za-z]{3,9})[\s\/\-\.,]+(\d{2,4})$/);
+  if (txtMY) {
+    const m = MONTH_MAP[txtMY[1].toLowerCase().slice(0, 4)] || MONTH_MAP[txtMY[1].toLowerCase().slice(0, 3)];
+    const y = txtMY[2].length === 2 ? '20' + txtMY[2] : txtMY[2];
+    if (m) return `${m}/${y}`;
+  }
+  const dmy = s.match(/^\d{1,2}[\s\/\-\.]([A-Za-z]{3,9}|\d{1,2})[\s\/\-\.](\d{2,4})$/);
+  if (dmy) {
+    const rawM = dmy[1];
+    const m = /^\d+$/.test(rawM)
+      ? rawM.padStart(2, '0')
+      : (MONTH_MAP[rawM.toLowerCase().slice(0, 4)] || MONTH_MAP[rawM.toLowerCase().slice(0, 3)]);
+    const y = dmy[2].length === 2 ? '20' + dmy[2] : dmy[2];
+    if (m && Number(m) >= 1 && Number(m) <= 12) return `${m}/${y}`;
+  }
+  return null;
+}
+
 /**
  * Normalizes direct JSON output from Qwen / Gemini / MiniMax into the canonical response contract.
  */
@@ -358,18 +392,25 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
 
   const normalizedItems = (parsedData.items || []).map((item) => {
     const qty = toBoundedNumber(item.qty ?? item.quantity, 0, 10000);
-    const rate = toBoundedNumber(item.rate ?? item.price ?? item.buy_price, 0, 100000);
-    const amount = toBoundedNumber(item.amount ?? item.net_amount ?? item.total, 0, 10000000);
+    let rate = toBoundedNumber(item.rate ?? item.price ?? item.buy_price, 0, 100000);
+    const amount = toBoundedNumber(item.amount ?? item.net_amount ?? item.taxable_value ?? item.total, 0, 10000000);
+    const discountPct = toBoundedNumber(item.discount_pct ?? item.discount ?? item.disc, 0, 99);
+    // Reconcile trade-discounted lines: if net line amount is lower than qty * gross rate,
+    // use the true net unit cost so stock valuation and sanity checks stay accurate.
+    if (qty > 0 && rate > 0 && amount > 0) {
+      const gross = qty * rate;
+      const expectedNet = discountPct != null ? gross * (1 - discountPct / 100) : null;
+      const matchesExplicitDisc = expectedNet !== null && Math.abs(amount - expectedNet) <= Math.max(gross * 0.02, 1);
+      const plausibleTradeDisc = amount < gross * 0.985 && amount >= gross * 0.4;
+      if (matchesExplicitDisc || plausibleTradeDisc) {
+        rate = Number((amount / qty).toFixed(2));
+      }
+    }
     const name = String(item.name || item.medicine_name || item.item_name || item.product || '').trim();
     const unit = item.unit || item.pack || null;
     const rawBatch = item.batch_number ?? item.batch ?? item.batch_no;
     const batch_number = rawBatch ? String(rawBatch).trim() : null;
-    let expiry = (item.expiry ?? item.exp ?? item.expiry_date ?? item.exp_date)
-      ? String(item.expiry ?? item.exp ?? item.expiry_date ?? item.exp_date).trim()
-      : null;
-    if (expiry && !/^\d{4}-\d{2}(-\d{2})?$/.test(expiry) && !/^\d{1,2}[\/\-]\d{2,4}$/.test(expiry)) {
-      expiry = null;
-    }
+    const expiry = normalizeExpiryStr(item.expiry ?? item.exp ?? item.expiry_date ?? item.exp_date);
 
     return {
       name,
@@ -380,6 +421,7 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
       qty,
       quantity: qty,
       free_quantity: toBoundedNumber(item.free_quantity ?? item.free, 0, 10000),
+      discount_pct: discountPct,
       rate,
       amount,
       unit

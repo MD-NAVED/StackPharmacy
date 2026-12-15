@@ -171,7 +171,7 @@ export async function parseInvoicePDF(
         }
 
         const scanPct = Math.round(20 + ((i - 0.2) / maxPages) * 70);
-        onProgress(`🛡️ AI Scan page ${i} of ${maxPages}…`, scanPct, {
+        onProgress(`Scanning bill page ${i} of ${maxPages}…`, scanPct, {
           page: i,
           totalPages: maxPages,
           stage: 'scanning',
@@ -200,7 +200,7 @@ export async function parseInvoicePDF(
             page: i
           });
           console.warn('Gemini failed for PDF page, falling back to Tesseract...', geminiErr);
-          onProgress(`⚠️ Cloud scan unavailable; using offline mode page ${i} of ${maxPages}…`, scanPct, {
+          onProgress(`Reading bill page ${i} of ${maxPages} offline…`, scanPct, {
              page: i, totalPages: maxPages, stage: 'offline_ocr', thumbnails
           });
 

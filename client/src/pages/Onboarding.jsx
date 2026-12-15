@@ -397,7 +397,7 @@ export default function Onboarding() {
                     }}
                   />
                   <Typography variant="h6" sx={{ fontWeight: 800, color: '#1E293B', fontSize: '1.08rem' }}>
-                    AI reads the bill and fills in the items
+                    Smart scan reads the bill and fills in the items
                   </Typography>
                 </Box>
                 <Typography variant="body2" sx={{ color: '#475569', fontSize: '0.92rem', lineHeight: 1.55, mb: 2 }}>

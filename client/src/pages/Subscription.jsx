@@ -16,7 +16,7 @@ import { BRAND_NAME, SUPPORT_WHATSAPP_LINK } from '../config/branding';
 const inr = (paise) => '₹' + (paise / 100).toLocaleString('en-IN');
 
 const PRO_FEATURES = [
-  'AI Invoice Scanner — extract bill items, batch & expiry automatically',
+  'Smart Bill Scanner — extract bill items, batch & expiry automatically',
   'Billing & GST Invoices (A4 & thermal receipt print)',
   'Medicines, inventory & automated expiry alerts',
   'Purchases & real-time counter dashboard',
@@ -232,7 +232,7 @@ export default function Subscription() {
         </Box>
 
         <Typography variant="body2" sx={{ color: '#64748B', mb: 3 }}>
-          Complete pharmacy inventory, AI bill scanning, and billing suite for independent chemists.
+          Complete pharmacy inventory, smart bill scanning, and billing suite for independent chemists.
         </Typography>
 
         <Divider sx={{ my: 2 }} />

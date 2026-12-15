@@ -237,7 +237,7 @@ async function run() {
     const errorBody = await scanRes2.json();
     console.log('Server response body:', errorBody);
     assert(
-      errorBody.error.includes('Scan failed — AI service busy') || errorBody.error.includes('Please try again in a minute'),
+      errorBody.error.includes('Scan failed — bill scanner is busy') || errorBody.error.includes('Please try again in a minute'),
       'Server error message must match expected honest copy'
     );
     assert(
@@ -255,8 +255,8 @@ async function run() {
     const purchasesCode = fs.readFileSync(path.resolve(__dirname, '../client/src/pages/Purchases.jsx'), 'utf8');
     assert(purchasesCode.includes('setScanBusy(false)'), 'Catch block must close scan progress dialog');
     assert(purchasesCode.includes('setOpen(false)'), 'Catch block must NOT open result form — form stays in clean pre-scan state');
-    assert(purchasesCode.includes('Scan failed — AI service busy. Please try again in a minute, or use manual entry.'), 'Error toast must show honest copy');
-    assert(purchasesCode.includes('AI is busy, switching backup engine…'), 'Progress dialog shows backup engine text after 10s');
+    assert(purchasesCode.includes('Scan failed — bill scanner is busy. Please try again in a minute, or use manual entry.'), 'Error toast must show honest copy');
+    assert(purchasesCode.includes('Reading bill items…'), 'Progress dialog shows clean progress text after 10s');
     console.log('✓ Verified client UX: progress dialog closes automatically, error toast shows honest message, form stays clean, no stuck spinner');
     console.log('✓ SCENARIO 2 PASSED in ' + duration2.toFixed(2) + 's (< 20s)');
 

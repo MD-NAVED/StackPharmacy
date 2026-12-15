@@ -70,10 +70,10 @@ export default function CommandPalette({ open, onClose, role, alertCount = 0 }) 
       {
         id: 'act-scan',
         group: 'Quick Actions',
-        label: 'Scan Distributor Bill (AI Stock-In)',
+        label: 'Scan Distributor Bill',
         subtitle: 'Upload photo or PDF purchase bill',
         to: '/purchases?action=scan',
-        tag: 'AI Scan',
+        tag: 'Scan',
         icon: <NavScanIcon size={17} />,
         iconBg: '#F0FDFA',
         iconColor: '#0D9488',

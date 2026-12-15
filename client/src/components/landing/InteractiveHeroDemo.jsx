@@ -111,7 +111,7 @@ const SAMPLE_BILLS = [
 
 const STAGES = [
   { id: 0, label: '1. Photo Bill', icon: CameraAltOutlinedIcon },
-  { id: 1, label: '2. AI Extract', icon: AutoAwesomeOutlinedIcon },
+  { id: 1, label: '2. Auto Extract', icon: AutoAwesomeOutlinedIcon },
   { id: 2, label: '3. Live Stock', icon: CheckCircleRoundedIcon },
 ];
 
@@ -392,7 +392,7 @@ export default function InteractiveHeroDemo() {
                   boxShadow: 'none',
                 }}
               >
-                Extract With AI Scan Now
+                Scan Bill Now
               </Button>
             </Box>
           )}

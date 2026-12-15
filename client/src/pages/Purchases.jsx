@@ -160,7 +160,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
 
     setScanBusy(true);
     setScanProgress(5);
-    setScanStatus('Scanning bill with AI…');
+    setScanStatus('Scanning bill…');
     setScanProgressMeta({ page: 0, totalPages: 0, stage: 'init', thumbnails: [] });
 
     // FIX B: Client-side 45s timeout (must exceed server worst case ~20s + margin) + progressive status text
@@ -288,18 +288,14 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         hasServerIssues: it.hasServerIssues || false,
       })));
 
-      // FIX 1: Engine truth — pass through exactly what server/fallback reported
       const isFallback = parsed.engine && (parsed.engine.includes('fallback') || parsed.engine.includes('tesseract'));
-      const isNvidia = parsed.engine && parsed.engine.startsWith('nvidia:');
       setScannedNotice(true);
       setScanEngine(parsed.engine || 'nvidia:qwen4-35b-a3b');
       setOpen(true);
       if (isFallback) {
-        setSnack({ severity: 'warning', message: 'Cloud scan unavailable; using offline mode. Review items carefully.' });
-      } else if (isNvidia) {
-        setSnack({ severity: 'info', message: 'Extracted by AI (cloud backup) — please verify before saving.' });
+        setSnack({ severity: 'warning', message: 'Offline scan used — please review items carefully before saving.' });
       } else {
-        setSnack({ severity: 'success', message: 'Invoice scanned! Pre-filled purchase details below for review.' });
+        setSnack({ severity: 'success', message: 'Bill scanned! Pre-filled purchase details below for review.' });
       }
     } catch (err) {
       clearTimeout(clientTimeout);
@@ -331,7 +327,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         severity: 'warning',
         message: isSpecificError && errMsg
           ? errMsg
-          : 'Scan failed — AI service busy. Please try again in a minute, or use manual entry.',
+          : 'Scan failed — bill scanner is busy. Please try again in a minute, or use manual entry.',
       });
     } finally {
       setScanBusy(false);
@@ -393,7 +389,14 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
     api('/api/medicines').then(setMedicines).catch(() => {});
   };
 
-  const setLine = (i, patch) => setLines(lines.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+  const setLine = (i, patch) => setLines(lines.map((l, idx) => {
+    if (idx !== i) return l;
+    const isFieldEdit = ['medicine_id', 'batch_number', 'expiry_date', 'quantity', 'buy_price'].some((k) => k in patch);
+    if (isFieldEdit && !('serverIssues' in patch)) {
+      return { ...l, ...patch, serverStatus: 'ready', serverIssues: [], hasServerIssues: false };
+    }
+    return { ...l, ...patch };
+  }));
 
   const lineTotal = (l) => (Number(l.quantity) || 0) * (Number(l.buy_price) || 0);
   const grandTotal = lines.reduce((s, l) => s + lineTotal(l), 0);
@@ -553,7 +556,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
             <Typography variant="h5" sx={{ fontSize: { xs: 20, md: 24 } }}>
               Purchases — Stock In
             </Typography>
-            <Tooltip title="How AI Bill Scanner works">
+            <Tooltip title="How Smart Bill Scanner works">
               <IconButton size="small" onClick={() => setInfoOpen(true)} sx={{ color: 'text.secondary' }}>
                 <InfoOutlinedIcon fontSize="small" />
               </IconButton>
@@ -829,25 +832,11 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         <DialogContent sx={{ pt: '8px !important' }}>
           {scannedNotice && (
             <Alert severity={
-              (scanEngine && scanEngine.startsWith('nvidia:')) ? 'info' :
-              (scanEngine && scanEngine.includes('gemini')) ? 'info' : 'warning'
+              (scanEngine && (scanEngine.includes('tesseract') || scanEngine.includes('fallback'))) ? 'warning' : 'info'
             } sx={{ mb: 2, mt: 1 }}>
-              {(scanEngine && scanEngine.startsWith('nvidia:')) ? (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                  <Chip size="small" label={`🛡️ ${scanEngine}`} sx={{ bgcolor: '#e8f5e9', color: '#2e7d32', fontWeight: 700 }} />
-                  <span>Extracted by NVIDIA AI (cloud) — please verify before saving.</span>
-                </Box>
-              ) : (scanEngine && scanEngine.includes('gemini')) ? (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                  <Chip size="small" label={`✨ ${scanEngine}`} sx={{ bgcolor: '#f3e5f5', color: '#7b1fa2', fontWeight: 700 }} />
-                  <span>Extracted by AI (cloud) — please verify before saving.</span>
-                </Box>
-              ) : (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                  <Chip size="small" label="⚠️ Offline OCR (tesseract)" sx={{ bgcolor: '#fff3e0', color: '#e65100', fontWeight: 700 }} />
-                  <span>Offline OCR used — fields may be wrong. Verify carefully.</span>
-                </Box>
-              )}
+              {(scanEngine && (scanEngine.includes('tesseract') || scanEngine.includes('fallback')))
+                ? 'Offline scan used — fields may need correction. Verify carefully before saving.'
+                : 'Extracted from bill — please verify medicine match, expiry & rate before saving.'}
             </Alert>
           )}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mt: 1 }}>
@@ -888,7 +877,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
                         <TableCell sx={{ minWidth: 260 }}>
                           <Autocomplete
                             size="small" options={medicines} value={med || null}
-                            onChange={(e, v) => setLine(i, { medicine_id: v ? v.id : null, buy_price: v ? String(v.buy_price) : l.buy_price, candidates: [] })}
+                            onChange={(e, v) => setLine(i, { medicine_id: v ? v.id : null, buy_price: l.buy_price ? l.buy_price : (v ? String(v.buy_price) : ''), candidates: [] })}
                             getOptionLabel={(o) => `${o.name} — ${o.company}`}
                             renderInput={(p) => (
                               <TextField
@@ -911,7 +900,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
                                   label={`${c.name} (${c.company || 'Generic'})`}
                                   onClick={() => setLine(i, {
                                     medicine_id: c.id,
-                                    buy_price: c.buy_price ? String(c.buy_price) : l.buy_price,
+                                    buy_price: l.buy_price ? l.buy_price : (c.buy_price ? String(c.buy_price) : ''),
                                     candidates: [],
                                   })}
                                   sx={{ fontSize: 11, cursor: 'pointer' }}
@@ -1134,7 +1123,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       <Dialog open={infoOpen} onClose={() => setInfoOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <InfoOutlinedIcon color="primary" />
-          AI Invoice Scanner (Beta)
+          Smart Bill Scanner
         </DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 1.5 }}>
@@ -1146,7 +1135,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           <Box component="ul" sx={{ pl: 2, m: 0, fontSize: 13, color: 'text.secondary', display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             <li><b>Machine-printed invoices only:</b> Handwritten bills or doctor slips are not currently supported.</li>
             <li><b>Camera, Gallery & PDF:</b> Upload camera captures, gallery photos, or multi-page distributor PDF bills (up to 10 pages).</li>
-            <li><b>Photo Orientation:</b> Photo seedhi/upright ho toh OCR best kaam karega (agar ulti ya ghumai hui ho toh rotate karke upload karein).</li>
+            <li><b>Photo Orientation:</b> Photo seedhi/upright ho toh scan best kaam karega (agar ulti ya ghumai hui ho toh rotate karke upload karein).</li>
             <li><b>PDF Support:</b> Password-protected / encrypted PDFs are unsupported — please unlock before uploading.</li>
             <li><b>Review before saving:</b> Always verify highlighted fields (red outline) and select candidate suggestions.</li>
           </Box>
@@ -1175,7 +1164,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       <Dialog open={scanBusy} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, pb: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
           <CircularProgress size={22} color="secondary" />
-          AI Invoice Scanner (Beta)
+          Smart Bill Scanner
         </DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 1.5, fontWeight: 500 }}>

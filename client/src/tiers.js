@@ -20,7 +20,7 @@ export const FEATURE_LABELS = {
   import: 'Excel/CSV data import',
   reports: 'Full sales & purchase reports',
   staff_unlimited: 'Unlimited staff accounts',
-  scanner: 'AI Invoice Scanner (Beta)',
+  scanner: 'Smart Bill Scanner',
   whatsapp_summary: 'WhatsApp daily business summary',
 };
 

@@ -7,22 +7,48 @@ import { addScanLog } from './scanLogger.js';
  */
 function normalizeDate(rawDate) {
   if (!rawDate) return '';
-  const rawTrimmed = rawDate.trim();
-  
-  // Check for MMM-YYYY or MMM YYYY (e.g. Aug-2027, Aug 2027, Aug/2027)
-  const mmmMatch = rawTrimmed.match(/^([A-Za-z]{3})[\s\/\.-]+(\d{2,4})$/);
+  const rawTrimmed = String(rawDate).trim();
+  if (!rawTrimmed) return '';
+
+  // Already YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawTrimmed)) {
+    return rawTrimmed;
+  }
+
+  // YYYY-MM -> YYYY-MM-28
+  if (/^\d{4}-\d{2}$/.test(rawTrimmed)) {
+    return `${rawTrimmed}-28`;
+  }
+
+  // Check for MMM-YYYY or MMM YYYY (e.g. Aug-2027, Dec 2026, December 2026, Aug/2027)
+  const mmmMatch = rawTrimmed.match(/^([A-Za-z]{3,9})[\s\/\.,-]+(\d{2,4})$/);
   if (mmmMatch) {
-    const months = { jan:'01', feb:'02', mar:'03', apr:'04', may:'05', jun:'06', jul:'07', aug:'08', sep:'09', oct:'10', nov:'11', dec:'12' };
-    const mStr = mmmMatch[1].toLowerCase();
-    const mm = months[mStr] || '01';
-    let yy = mmmMatch[2];
-    if (yy.length === 2) yy = '20' + yy;
-    return `${yy}-${mm}-28`;
+    const months = { jan:'01', feb:'02', mar:'03', apr:'04', may:'05', jun:'06', jul:'07', aug:'08', sep:'09', sept:'09', oct:'10', nov:'11', dec:'12' };
+    const mKey = mmmMatch[1].toLowerCase();
+    const mm = months[mKey.slice(0, 4)] || months[mKey.slice(0, 3)];
+    if (mm) {
+      let yy = mmmMatch[2];
+      if (yy.length === 2) yy = '20' + yy;
+      return `${yy}-${mm}-28`;
+    }
+  }
+
+  // Full DD-MMM-YYYY (e.g. 13-Dec-2024)
+  const dmyTextMatch = rawTrimmed.match(/^(\d{1,2})[\s\/\.-]+([A-Za-z]{3,9})[\s\/\.-]+(\d{2,4})$/);
+  if (dmyTextMatch) {
+    const months = { jan:'01', feb:'02', mar:'03', apr:'04', may:'05', jun:'06', jul:'07', aug:'08', sep:'09', sept:'09', oct:'10', nov:'11', dec:'12' };
+    const mKey = dmyTextMatch[2].toLowerCase();
+    const mm = months[mKey.slice(0, 4)] || months[mKey.slice(0, 3)];
+    if (mm) {
+      let yy = dmyTextMatch[3];
+      if (yy.length === 2) yy = '20' + yy;
+      return `${yy}-${mm}-${dmyTextMatch[1].padStart(2, '0')}`;
+    }
   }
 
   const clean = rawTrimmed.replace(/[^\d\/\.-]/g, '');
 
-  // Full date: DD/MM/YYYY or YYYY-MM-DD
+  // Full date: DD/MM/YYYY
   const fullMatch = clean.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{2,4})$/);
   if (fullMatch) {
     let [, day, month, year] = fullMatch;
@@ -38,7 +64,6 @@ function normalizeDate(rawDate) {
     let [, month, year] = myMatch;
     if (year.length === 2) year = '20' + year;
     month = month.padStart(2, '0');
-    // Set to last day of expiry month or day 28
     return `${year}-${month}-28`;
   }
 
@@ -166,34 +191,46 @@ export async function compressImage(file, maxLongEdge = 1600, quality = 0.85) {
  * - Low confidence (25 <= score < 60): isConfident = false, returns top 3 candidates for user selection.
  * - Score < 25: no match found.
  */
+const normalizeMedTokens = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/(\d)\s+(mg|ml|mcg|gm|g|iu|tab|tabs|cap|caps|syp|gel|crm)\b/gi, '$1$2')
+    .replace(/[^a-z0-9.\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export function scoreMedicineMatches(rawLine, medicines) {
   if (!medicines || !medicines.length || !rawLine) {
     return { topMatch: null, candidates: [], isConfident: false };
   }
   const lineLower = rawLine.toLowerCase();
+  const lineNorm = normalizeMedTokens(rawLine);
+  const lineWords = new Set(lineNorm.split(/\s+/).filter(Boolean));
   const scored = [];
 
   for (const m of medicines) {
     const medNameLower = m.name.toLowerCase();
+    const medNameNorm = normalizeMedTokens(m.name);
     const companyLower = (m.company || '').toLowerCase();
 
     let score = 0;
-    // Direct substring match
-    if (lineLower.includes(medNameLower)) {
+    // Direct substring match (supports "Paracetamol 500 mg" <-> "Paracetamol 500mg")
+    if (lineLower.includes(medNameLower) || (medNameNorm && lineNorm.includes(medNameNorm))) {
       score += 60;
     }
 
-    // Word token match
-    const words = medNameLower.split(/\s+/).filter((w) => w.length > 2);
+    // Word token match: prioritize drug-name words over standalone numeric strengths like "500"
+    const words = medNameNorm.split(/\s+/).filter((w) => w.length > 2);
     let matchedWords = 0;
     for (const w of words) {
-      if (lineLower.includes(w)) {
-        score += 25;
+      if (lineWords.has(w) || lineNorm.includes(w)) {
+        const isPureNumber = /^\d+(\.\d+)?$/.test(w);
+        score += isPureNumber ? 10 : 30;
         matchedWords++;
       }
     }
     if (words.length > 0 && matchedWords === words.length) {
-      score += 20;
+      score += 25;
     }
 
     if (companyLower && lineLower.includes(companyLower)) {
@@ -319,6 +356,7 @@ export function parseInvoiceText(rawText, medicinesList = []) {
 
   for (const line of itemLines) {
     if (/^[-=_\s]+$/.test(line)) continue;
+    if (/^\s*(?:TAX\s*INVOICE|DISTRIBUTOR|SUPPLIER|CUSTOMER\s*DETAIL|PLACE\s*OF\s*SUPPLY|INV(?:OICE)?\s*(?:NO|NUM|#|DATE|:)|BILL\s*(?:NO|NUM|#|:)|DATE\s*:|DT\s*:|GSTIN|PHONE|MOB(?:ILE)?|ADDRESS|ORIGINAL\s*FOR)\b/i.test(line)) continue;
     if (/\b(?:TOTAL\s*QTY|TAXABLE\s*VALUE|CGST|SGST|IGST|GRAND\s*TOTAL|ROUND\s*OFF)\b/i.test(line)) break;
 
     const isAttributeLine = /^\s*(?:QTY|RATE|AMT|AMOUNT|BATCH|B\.?NO|EXP|EXPIRY|MRP)[:\s]/i.test(line);
@@ -354,7 +392,7 @@ export function parseInvoiceText(rawText, medicinesList = []) {
     const combinedBlockText = block.join(' ');
 
     const qtyMatch = combinedBlockText.match(/\b(?:QTY|QNTY)[\s:\.]*(\d+)/i)
-      || combinedBlockText.match(/\b(\d{1,4})\s*(?:nos|pcs|box|pkt|strip|strips|tab|tabs)?\b/i);
+      || combinedBlockText.match(/\b(\d{1,4})\s*(?:nos|pcs|box|pkt|strip|strips|tab|tabs)?\b(?!\s*(?:mg|ml|mcg|gm|g|iu|%)\b)/i);
     const priceMatch = combinedBlockText.match(/\b(?:RATE|P\.?RATE|PRICE|COST)[\s:\.]*₹?\s*(\d+(?:\.\d+)?)/i);
     const amtMatch = combinedBlockText.match(/\b(?:AMT|AMOUNT|TOTAL)[\s:\.]*₹?\s*(\d+(?:\.\d+)?)/i);
     const batchMatch = combinedBlockText.match(/\b(?:B\.?NO|BATCH|BNO|B\/N)[\s:\.]*([A-Z0-9\-]+)/i);
@@ -370,7 +408,7 @@ export function parseInvoiceText(rawText, medicinesList = []) {
     }
 
     if (!itemName || itemName.length < 2) continue;
-    if (/^(?:SR|ITEM|PARTICULAR|DESCRIPTION|RETAILER|TOTAL|TAX|GST|DISCOUNT)/i.test(itemName)) continue;
+    if (/^(?:SR|ITEM|PARTICULAR|DESCRIPTION|RETAILER|TOTAL|TAX|GST|DISCOUNT|DISTRIBUTOR|SUPPLIER|INV(?:OICE)?\s*(?:NO|NUM|#|:)|DATE\s*:|DT\s*:|GSTIN)/i.test(itemName)) continue;
 
     let qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 0;
     let rate = priceMatch ? parseFloat(priceMatch[1]) : 0;
@@ -415,9 +453,9 @@ export function parseInvoiceText(rawText, medicinesList = []) {
       batch_number: batchStr.toUpperCase() || '',
       expiry_date: expStr || '',
       expiry: expStr || '',
-      quantity: qty || '',
+      quantity: qty ? String(qty) : '',
       qty: qty || '',
-      buy_price: rate || '',
+      buy_price: rate ? String(rate) : '',
       rate: rate || '',
       amount: amount || (qty * rate),
       status: itemStatus,
@@ -567,7 +605,7 @@ export async function parseInvoiceViaServer(base64Image, medicinesList, options 
         })),
         lowConfidence: !isConfident && candidates.length > 0,
         batch_number: (item.batch_number || '').toUpperCase(),
-        expiry_date: item.expiry || '',
+        expiry_date: normalizeDate(item.expiry || ''),
         quantity: qtyStr,
         free_quantity: item.free_quantity !== null && item.free_quantity !== undefined ? String(item.free_quantity) : '',
         buy_price: rateStr,
@@ -656,7 +694,7 @@ export async function parseInvoiceFile(file, medicinesList = [], onProgress = ()
   const compressedBlob = await compressImage(file, 1600, 0.85);
   
   try {
-    onProgress('🛡️ AI Scan — Processing...', 50, { stage: 'cloud_scan' });
+    onProgress('Scanning bill…', 50, { stage: 'cloud_scan' });
     // Convert blob to base64
     const base64 = await new Promise((resolve) => {
       const reader = new FileReader();
@@ -697,7 +735,7 @@ export async function parseInvoiceFile(file, medicinesList = [], onProgress = ()
 
     if (isMisconfigured) {
       console.error('[Invoice Scanner] Cloud model is misconfigured! Halting scan without Tesseract fallback.', err);
-      throw new Error(`Cloud scan model misconfigured (${err.message}). Offline OCR fallback disabled.`);
+      throw new Error('Bill scanner temporarily unavailable — please try again or enter details manually.');
     }
 
     // FIX A.3: Tesseract fallback: only start if it can finish; give it max 8s, else skip and return failure
@@ -707,10 +745,10 @@ export async function parseInvoiceFile(file, medicinesList = [], onProgress = ()
       status: err.status || 'unknown',
       reason: err.message || 'Upstream AI error'
     });
-    onProgress('⚠️ Cloud scan unavailable; using offline mode...', 60, { stage: 'offline_ocr' });
+    onProgress('Reading bill offline…', 60, { stage: 'offline_ocr' });
     try {
       const ocrPromise = parseInvoiceImage(compressedBlob, medicinesList, (msg, pct) => {
-        onProgress(`⚠️ Cloud scan unavailable; using offline mode - ${msg}`, pct, { stage: 'offline_ocr' });
+        onProgress(`Reading bill offline — ${msg}`, pct, { stage: 'offline_ocr' });
       });
       const tesseractTimeout = new Promise((_, reject) =>
         setTimeout(() => reject(new Error('Tesseract timeout: exceeded 8s limit')), 8000)

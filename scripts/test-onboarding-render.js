@@ -89,7 +89,7 @@ console.log('\\n=== TEST 3: Section 2 — "How it works" (5 Steps) ===');
 assert(cleanHtml.includes('How it works'), 'Must include "How it works"');
 assert(cleanHtml.includes('Create your free account'), 'Step 1 must be "Create your free account"');
 assert(cleanHtml.includes('Take a photo of a purchase bill'), 'Step 2 must be "Take a photo of a purchase bill"');
-assert(cleanHtml.includes('AI reads the bill and fills in the items'), 'Step 3 must be "AI reads the bill and fills in the items"');
+assert(cleanHtml.includes('Smart scan reads the bill and fills in the items'), 'Step 3 must be "Smart scan reads the bill and fills in the items"');
 assert(cleanHtml.includes('Check and save — stock updates in seconds'), 'Step 4 must be "Check and save — stock updates in seconds"');
 assert(cleanHtml.includes('Get alerts before medicines expire or run out'), 'Step 5 must be "Get alerts before medicines expire or run out"');
 

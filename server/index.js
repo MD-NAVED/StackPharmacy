@@ -1112,24 +1112,28 @@ function validateParsedItems(items, billTotal, taxableTotal = 0) {
   const validatedItems = items.map(item => {
     const issues = [];
 
-    // 1. Expiry: must match MM/YYYY, MM/YY, YYYY-MM, or YYYY-MM-DD and be future
+    // 1. Expiry: must match MM/YYYY, MM/YY, YYYY-MM, or YYYY-MM-DD and not be past month-end
     if (item.expiry) {
-      const expiryStr = String(item.expiry);
+      const expiryStr = String(item.expiry).trim();
       const validFormat = /^\d{4}-\d{2}(-\d{2})?$/.test(expiryStr) ||
         /^\d{1,2}[\/\-]\d{2,4}$/.test(expiryStr);
       if (!validFormat) {
         issues.push('expiry format invalid (expected MM/YYYY or YYYY-MM)');
       } else {
-        // Parse into a date for future check
         let expiryDate = null;
-        if (/^\d{4}-\d{2}(-\d{2})?$/.test(expiryStr)) {
-          expiryDate = new Date(expiryStr.length === 7 ? expiryStr + '-28' : expiryStr);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(expiryStr)) {
+          expiryDate = new Date(`${expiryStr}T23:59:59Z`);
+        } else if (/^\d{4}-\d{2}$/.test(expiryStr)) {
+          const [yr, mo] = expiryStr.split('-').map(Number);
+          expiryDate = new Date(Date.UTC(yr, mo, 0, 23, 59, 59));
         } else {
           const parts = expiryStr.split(/[\/\-]/);
           if (parts.length === 2) {
-            let yr = parts[1];
-            if (yr.length === 2) yr = '20' + yr;
-            expiryDate = new Date(`${yr}-${parts[0].padStart(2, '0')}-28`);
+            let yr = Number(parts[1].length === 2 ? '20' + parts[1] : parts[1]);
+            const mo = Number(parts[0]);
+            if (mo >= 1 && mo <= 12) {
+              expiryDate = new Date(Date.UTC(yr, mo, 0, 23, 59, 59));
+            }
           }
         }
         if (expiryDate && expiryDate < now) {
@@ -1154,21 +1158,23 @@ function validateParsedItems(items, billTotal, taxableTotal = 0) {
       }
     }
 
-    // 4. Amount ≈ qty × rate (tolerance: ±2% or ±₹1, whichever is larger)
+    // 4. Amount ≈ qty × rate (or after explicit discount %)
     if (item.qty != null && item.rate != null && item.amount != null) {
       const expected = Number(item.qty) * Number(item.rate);
+      const disc = Number(item.discount_pct || 0);
+      const expectedDisc = disc > 0 ? expected * (1 - disc / 100) : expected;
       const actual = Number(item.amount);
       const tolerance = Math.max(expected * 0.02, 1);
-      if (Math.abs(actual - expected) > tolerance) {
+      if (Math.abs(actual - expected) > tolerance && Math.abs(actual - expectedDisc) > tolerance) {
         issues.push(`amount ₹${actual} ≠ qty(${item.qty}) × rate(₹${item.rate}) = ₹${expected.toFixed(2)}`);
       }
     }
 
-    // 6. Batch: 4-12 alphanum; flag if looks like a date
+    // 6. Batch: 2-16 alphanum; flag if looks like a date
     if (item.batch_number) {
-      const b = String(item.batch_number);
-      if (b.length < 4 || b.length > 12 || !/^[A-Za-z0-9\-]+$/.test(b)) {
-        issues.push('batch format suspicious (expected 4–12 alphanumeric chars)');
+      const b = String(item.batch_number).trim();
+      if (b.length < 2 || b.length > 16 || !/^[A-Za-z0-9\-\/]+$/.test(b)) {
+        issues.push('batch format suspicious (expected 2–16 alphanumeric chars)');
       }
       const currentYear = String(now.getFullYear());
       if (/^\d{6}$/.test(b) || b.includes(currentYear)) {
@@ -1231,7 +1237,7 @@ const scanInvoiceHandler = async (req, res, next) => {
         return res.status(400).json({ error: 'Image exceeds 4MB limit.', stage: 'PAYLOAD_SIZE' });
       }
 
-      const prompt = `You are given a PHOTO of a thermal-printed purchase bill from an Indian medicine distributor. The print may be faded, small, tilted or have glare. Extract every medicine line item: name (as printed), batch number (batch_number), expiry date (expiry), quantity (qty), unit/pack if visible, rate, amount. Rules: Output STRICT JSON only: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"rate":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}. Copy names EXACTLY as printed. Do NOT correct spellings or guess medicine names. If a field is unreadable use null. If the whole bill is unreadable return {"items":[],"error":"unreadable_bill"}. Never invent items not visible on the bill.`;
+      const prompt = `You are given a PHOTO of a thermal-printed or laser-printed purchase bill from an Indian medicine distributor. Extract every medicine line item: name (as printed), batch number (batch_number), expiry date (expiry as MM/YYYY e.g. Dec 2026 -> 12/2026), quantity (qty), unit/pack if visible, rate, discount percentage if printed (discount_pct), and net taxable line amount (amount). Rules: Output STRICT JSON only: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"rate":0.0,"discount_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}. Copy names EXACTLY as printed. If a field is unreadable use null. If the whole bill is unreadable return {"items":[],"error":"unreadable_bill"}. Never invent items not visible on the bill.`;
 
       // ─── PRIMARY AI ENGINE: NVIDIA NIM (Qwen4 35B Vision) + Hedged Gemini + MiniMax Backup ───
       logScanDebug('PRIMARY_AI_CALL', { provider: 'nvidia', engine: 'nvidia:qwen4-35b-a3b', mimeType });
@@ -1259,7 +1265,7 @@ const scanInvoiceHandler = async (req, res, next) => {
         reason: 'CLOUD_PROVIDERS_EXHAUSTED'
       });
       return res.status(503).json({
-        error: 'Scan failed — AI service busy. Please try again in a minute, or use manual entry.',
+        error: 'Scan failed — bill scanner is busy. Please try again in a minute, or use manual entry.',
         stage: 'ALL_MODELS_EXHAUSTED',
         latency_ms
       });

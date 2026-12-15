@@ -130,7 +130,7 @@ export function Step3AiExtractSvg() {
       width="100%"
       style={{ maxWidth: 320, height: 'auto', display: 'block', margin: '0 auto' }}
       role="img"
-      aria-label="Illustration of AI scanning and reading medicine line items from a bill"
+      aria-label="Illustration of smart scanner reading medicine line items from a bill"
       xmlns="http://www.w3.org/2000/svg"
     >
       <rect width="320" height="200" rx="16" fill="#F0FDFA" />
