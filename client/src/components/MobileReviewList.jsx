@@ -3,6 +3,7 @@ import {
   Box, Typography, Paper, IconButton, Autocomplete, TextField, Chip, Divider, Button, Tabs, Tab, Collapse
 } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
+import AddIcon from '@mui/icons-material/Add';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -18,7 +19,16 @@ const lineTotal = (l) => {
 
 const fmt = (v) => v.toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 
-export default function MobileReviewList({ lines, setLines, setLine, medicines, scannedNotice, scanEngine }) {
+export default function MobileReviewList({
+  lines,
+  setLines,
+  setLine,
+  medicines,
+  scannedNotice,
+  scanEngine,
+  scannedBillTotal = 0,
+  onQuickAddMedicine = null,
+}) {
   const [tab, setTab] = useState('needs-fix');
   const [expandedItems, setExpandedItems] = useState({});
   const itemRefs = useRef([]);
@@ -100,11 +110,16 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
     <Box sx={{ pb: 10 }}>
       {/* STICKY SUMMARY HEADER */}
       <Box sx={{ position: 'sticky', top: 0, zIndex: 10, bgcolor: 'background.paper', pt: 1, pb: 1, borderBottom: '1px solid #ddd' }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 1, flexWrap: 'wrap', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 'bold' }}>
               Total: {fmt(totalAmount)}
             </Typography>
+            {scannedBillTotal > 0 && Math.abs(scannedBillTotal - totalAmount) > 1 && (
+              <Typography variant="caption" color="text.secondary">
+                (Bill total incl. tax: {fmt(scannedBillTotal)})
+              </Typography>
+            )}
           </Box>
           {(counts['needs-fix'] > 0 || counts['verify'] > 0) && (
             <Button size="small" variant="outlined" color="error" onClick={jumpToNextIssue} endIcon={<ExpandMoreIcon />}>
@@ -126,6 +141,9 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
           const { originalIndex: i, status } = item;
           const isExpanded = !!expandedItems[i];
           const med = medicines.find((m) => m.id === item.medicine_id);
+          const billLabel = item.name || item.matchedName || item.rawLine || '';
+          const hasExpiryIssue = Boolean(item.serverIssues && item.serverIssues.some((iss) => /expiry/i.test(iss)));
+          const expiryInvalid = !/^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date);
           const hasError = status === 'needs-fix';
           const hasWarning = status === 'verify';
 
@@ -158,8 +176,13 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
                 
                 <Box sx={{ flexGrow: 1, overflow: 'hidden' }}>
                   <Typography variant="body2" sx={{ fontWeight: 'bold', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {med ? med.name : (item.matchedName || item.rawLine || `Item ${i + 1}`)}
+                    {med ? med.name : (billLabel || `Item ${i + 1}`)}
                   </Typography>
+                  {!med && scannedNotice && billLabel && (
+                    <Typography variant="caption" sx={{ color: 'warning.dark', display: 'block', fontWeight: 600 }}>
+                      Not in catalog yet — select below or add
+                    </Typography>
+                  )}
                   <Typography variant="caption" color="text.secondary">
                     {item.batch_number || '-'} | {item.quantity || 0} qty @ ₹{item.buy_price || 0}
                   </Typography>
@@ -197,6 +220,26 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
                       <DeleteIcon fontSize="small" />
                     </IconButton>
                   </Box>
+
+                  {!med && billLabel && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.2, p: 1, bgcolor: '#fff8e1', borderRadius: 1, border: '1px solid #ffe082' }}>
+                      <Typography variant="caption" sx={{ color: '#5d4037', fontWeight: 600 }}>
+                        From bill: &ldquo;{billLabel}&rdquo;
+                      </Typography>
+                      {onQuickAddMedicine && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="primary"
+                          startIcon={<AddIcon fontSize="small" />}
+                          onClick={() => onQuickAddMedicine(i, item)}
+                          sx={{ py: 0.2, px: 1, fontSize: 11, textTransform: 'none', fontWeight: 700, bgcolor: '#fff' }}
+                        >
+                          Add New Medicine
+                        </Button>
+                      )}
+                    </Box>
+                  )}
 
                   <Autocomplete
                     size="small" options={medicines} value={med || null} fullWidth
@@ -247,20 +290,20 @@ export default function MobileReviewList({ lines, setLines, setLine, medicines, 
                     <TextField size="small" label="Batch # *" value={item.batch_number}
                       error={scannedNotice && !item.batch_number.trim()}
                       helperText={scannedNotice && !item.batch_number.trim() ? 'Please verify' : ''}
-                      onChange={(e) => setLine(i, { batch_number: e.target.value, serverStatus: 'ready', serverIssues: [] })} placeholder="e.g. AB1234" />
+                      onChange={(e) => setLine(i, { batch_number: e.target.value })} placeholder="e.g. AB1234" />
                     <TextField size="small" label="Expiry *" type="date" value={item.expiry_date}
-                      error={scannedNotice && !/^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date)}
-                      helperText={scannedNotice && !/^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date) ? 'Please verify' : ''}
+                      error={scannedNotice && (expiryInvalid || hasExpiryIssue)}
+                      helperText={scannedNotice ? (expiryInvalid ? 'Please verify' : hasExpiryIssue ? 'Expiry date is in the past' : '') : ''}
                       InputLabelProps={{ shrink: true }}
-                      onChange={(e) => setLine(i, { expiry_date: e.target.value, serverStatus: 'ready', serverIssues: [] })} />
+                      onChange={(e) => setLine(i, { expiry_date: e.target.value })} />
                     <TextField size="small" label="Qty *" type="number" value={item.quantity}
                       error={scannedNotice && !(Number(item.quantity) > 0)}
                       helperText={scannedNotice && !(Number(item.quantity) > 0) ? 'Please verify' : ''}
-                      inputProps={{ min: 1 }} onChange={(e) => setLine(i, { quantity: e.target.value, serverStatus: 'ready', serverIssues: [] })} />
+                      inputProps={{ min: 1 }} onChange={(e) => setLine(i, { quantity: e.target.value })} />
                     <TextField size="small" label="Buy Price (₹) *" type="number" value={item.buy_price}
                       error={scannedNotice && !(Number(item.buy_price) >= 0 && item.buy_price !== '')}
                       helperText={scannedNotice && !(Number(item.buy_price) >= 0 && item.buy_price !== '') ? 'Please verify' : ''}
-                      inputProps={{ min: 0, step: '0.01' }} onChange={(e) => setLine(i, { buy_price: e.target.value, serverStatus: 'ready', serverIssues: [] })} />
+                      inputProps={{ min: 0, step: '0.01' }} onChange={(e) => setLine(i, { buy_price: e.target.value })} />
                   </Box>
                 </Box>
               </Collapse>

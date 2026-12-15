@@ -199,6 +199,11 @@ const normalizeMedTokens = (s) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const extractStrengthTokens = (normStr) => {
+  const matches = String(normStr || '').match(/\b\d+(?:\.\d+)?(?:mg|ml|mcg|gm|g|iu)\b/g);
+  return matches ? Array.from(new Set(matches)) : [];
+};
+
 export function scoreMedicineMatches(rawLine, medicines) {
   if (!medicines || !medicines.length || !rawLine) {
     return { topMatch: null, candidates: [], isConfident: false };
@@ -206,26 +211,32 @@ export function scoreMedicineMatches(rawLine, medicines) {
   const lineLower = rawLine.toLowerCase();
   const lineNorm = normalizeMedTokens(rawLine);
   const lineWords = new Set(lineNorm.split(/\s+/).filter(Boolean));
+  const lineStrengths = extractStrengthTokens(lineNorm);
   const scored = [];
 
   for (const m of medicines) {
     const medNameLower = m.name.toLowerCase();
     const medNameNorm = normalizeMedTokens(m.name);
     const companyLower = (m.company || '').toLowerCase();
+    const medStrengths = extractStrengthTokens(medNameNorm);
+    const hasStrengthConflict = lineStrengths.length > 0 && medStrengths.length > 0 &&
+      !lineStrengths.some((s) => medStrengths.includes(s));
 
     let score = 0;
+    const directMatch = Boolean(lineLower.includes(medNameLower) || (medNameNorm && lineNorm.includes(medNameNorm)));
     // Direct substring match (supports "Paracetamol 500 mg" <-> "Paracetamol 500mg")
-    if (lineLower.includes(medNameLower) || (medNameNorm && lineNorm.includes(medNameNorm))) {
+    if (directMatch) {
       score += 60;
     }
 
-    // Word token match: prioritize drug-name words over standalone numeric strengths like "500"
+    // Word token match: prioritize drug-name words over numeric strengths/weights (e.g. 500mg, 30g)
     const words = medNameNorm.split(/\s+/).filter((w) => w.length > 2);
     let matchedWords = 0;
     for (const w of words) {
       if (lineWords.has(w) || lineNorm.includes(w)) {
         const isPureNumber = /^\d+(\.\d+)?$/.test(w);
-        score += isPureNumber ? 10 : 30;
+        const isStrengthUnit = /^\d+(?:\.\d+)?(?:mg|ml|mcg|gm|g|iu)$/.test(w);
+        score += isPureNumber ? 10 : isStrengthUnit ? 15 : 30;
         matchedWords++;
       }
     }
@@ -237,6 +248,10 @@ export function scoreMedicineMatches(rawLine, medicines) {
       score += 15;
     }
 
+    if (hasStrengthConflict) {
+      score -= 35;
+    }
+
     if (score >= 25) {
       scored.push({
         medicine: m,
@@ -245,6 +260,11 @@ export function scoreMedicineMatches(rawLine, medicines) {
         name: m.name,
         company: m.company || '',
         buy_price: m.buy_price,
+        directMatch,
+        hasConflict: hasStrengthConflict,
+        matchedWords,
+        totalWords: words.length,
+        wordCoverage: words.length > 0 ? matchedWords / words.length : 0,
       });
     }
   }
@@ -252,7 +272,15 @@ export function scoreMedicineMatches(rawLine, medicines) {
   scored.sort((a, b) => b.score - a.score);
   const candidates = scored.slice(0, 3);
   const topMatch = candidates[0] || null;
-  const isConfident = !!(topMatch && topMatch.score >= 60);
+  const isConfident = !!(
+    topMatch &&
+    !topMatch.hasConflict &&
+    (topMatch.directMatch || (
+      topMatch.score >= 60 &&
+      topMatch.matchedWords >= Math.min(2, topMatch.totalWords) &&
+      topMatch.wordCoverage >= 0.6
+    ))
+  );
 
   return {
     topMatch,
@@ -587,6 +615,7 @@ export async function parseInvoiceViaServer(base64Image, medicinesList, options 
       const qtyStr = qtyVal !== null && qtyVal !== undefined ? String(qtyVal) : '';
       const rateVal = item.rate !== undefined && item.rate !== null ? item.rate : item.buy_price;
       const rateStr = rateVal !== null && rateVal !== undefined ? String(rateVal) : '';
+      const mrpStr = item.mrp !== undefined && item.mrp !== null ? String(item.mrp) : '';
 
       // FIX 2: Pass through server-side validation status and issues
       const serverStatus = item.status; // 'ready' | 'needs_fix'
@@ -609,6 +638,7 @@ export async function parseInvoiceViaServer(base64Image, medicinesList, options 
         quantity: qtyStr,
         free_quantity: item.free_quantity !== null && item.free_quantity !== undefined ? String(item.free_quantity) : '',
         buy_price: rateStr,
+        mrp: mrpStr,
         rawLine: `${itemName} ${item.batch_number || ''} ${item.expiry || ''} ${qtyStr} ${rateStr}`.trim(),
         serverStatus: serverStatus || 'ready',
         serverIssues,

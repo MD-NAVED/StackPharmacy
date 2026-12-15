@@ -16,7 +16,7 @@ const MODEL_M1_PARSE = 'qwen/qwen4-35b-a3b';
 const MODEL_M2_VISION = 'minimaxai/minimax-m3.1-flash';
 const MODEL_M2_ALT = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
 const GEMINI_VISION_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash'];
-const DEFAULT_BILL_PROMPT = 'You are given a PHOTO of a thermal-printed purchase bill from an Indian medicine distributor. Extract every medicine line item as STRICT JSON: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"rate":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}.';
+const DEFAULT_BILL_PROMPT = 'You are given a PHOTO of a thermal-printed purchase bill from an Indian medicine distributor. Extract every medicine line item as STRICT JSON: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"mrp":0.0,"rate":0.0,"discount_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}.';
 
 // Fallback key ensures production serverless never fails if Vercel env injection is delayed
 const DEFAULT_NVIDIA_API_KEY = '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';
@@ -392,6 +392,7 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
 
   const normalizedItems = (parsedData.items || []).map((item) => {
     const qty = toBoundedNumber(item.qty ?? item.quantity, 0, 10000);
+    const mrp = toBoundedNumber(item.mrp, 0, 100000);
     let rate = toBoundedNumber(item.rate ?? item.price ?? item.buy_price, 0, 100000);
     const amount = toBoundedNumber(item.amount ?? item.net_amount ?? item.taxable_value ?? item.total, 0, 10000000);
     const discountPct = toBoundedNumber(item.discount_pct ?? item.discount ?? item.disc, 0, 99);
@@ -422,6 +423,7 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
       quantity: qty,
       free_quantity: toBoundedNumber(item.free_quantity ?? item.free, 0, 10000),
       discount_pct: discountPct,
+      mrp,
       rate,
       amount,
       unit

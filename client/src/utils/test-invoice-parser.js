@@ -33,6 +33,14 @@ check('ambiguous match returns candidate list', ambigRes.candidates.length >= 2)
 const noMatch = scoreMedicineMatches('RANDOM WIDGET ABC', mockMedicines);
 check('unknown text returns no match', noMatch.topMatch === null && noMatch.candidates.length === 0);
 
+// 3b. Dosage spacing & volume mismatch safeguards
+const spacedDosage = scoreMedicineMatches('Paracetamol 500 mg', mockMedicines);
+check('spaced dosage "Paracetamol 500 mg" confidently matches "Paracetamol 500mg"', spacedDosage.isConfident === true && spacedDosage.topMatch?.id === 102);
+
+const volCatalog = [{ id: 201, name: 'Benadryl Cough Syrup 100ml', company: 'Johnson & Johnson', buy_price: 72 }];
+const volMismatch = scoreMedicineMatches('Cough Syrup (200ml)', volCatalog);
+check('volume mismatch (200ml vs 100ml) does NOT auto-select as confident', volMismatch.isConfident === false && volMismatch.candidates.length === 1);
+
 // 4. Parser eliminates silent defaults
 const sampleText = `
 TAX INVOICE

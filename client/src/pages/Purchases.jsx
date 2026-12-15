@@ -23,7 +23,7 @@ import { useAuth } from '../auth';
 import { tierAllows, userTier } from '../tiers';
 import UpgradeDialog from '../components/UpgradeDialog';
 import DateRangeFilter from '../components/DateRangeFilter';
-import { fmt, fmtDate, fmtDateTime, todayStr } from '../utils';
+import { fmt, fmtDate, fmtDateTime, todayStr, MEDICINE_TYPES, GST_RATES } from '../utils';
 import { parseInvoiceFile } from '../utils/invoiceParser';
 import { shareOrDownloadScanLogs } from '../utils/scanLogger';
 
@@ -31,6 +31,17 @@ const defaultExpiry = () => `${new Date().getFullYear() + 1}-12-31`;
 const defaultBatch = () => `BATCH-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`;
 const EMPTY_LINE = { medicine_id: null, batch_number: defaultBatch(), expiry_date: defaultExpiry(), quantity: '', buy_price: '' };
 const EMPTY_HEAD = { supplier_name: '', invoice_number: '', date: '' };
+
+function guessMedicineType(name) {
+  const s = String(name || '').toLowerCase();
+  if (/\b(syrup|syp|susp|solution|liquid)\b|\b\d+\s*ml\b/i.test(s)) return 'Syrup';
+  if (/\b(cream|oint|ointment|gel|lotion)\b/i.test(s)) return 'Ointment';
+  if (/\bcap(?:sule|s)?\b/i.test(s)) return 'Capsule';
+  if (/\b(inj|injection|vial)\b/i.test(s)) return 'Injection';
+  if (/\bdrop(?:s)?\b/i.test(s)) return 'Drops';
+  if (/\b(powder|sachet)\b/i.test(s)) return 'Powder';
+  return 'Tablet';
+}
 
 /** Mobile view: one card per purchase so nothing needs sideways scrolling. */
 function PurchaseCard({ row, isOwner, onOpen }) {
@@ -93,6 +104,9 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
   const [scanStatus, setScanStatus] = useState('');
   const [scannedNotice, setScannedNotice] = useState(initialScannedNotice !== undefined ? initialScannedNotice : false);
   const [scanEngine, setScanEngine] = useState(null);
+  const [scannedBillTotal, setScannedBillTotal] = useState(0);
+  const [quickAdd, setQuickAdd] = useState(null);
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
   const [scanElapsed, setScanElapsed] = useState(0); // FIX 4: track elapsed seconds
   const [infoOpen, setInfoOpen] = useState(false);
   const [dupeDialog, setDupeDialog] = useState(null);
@@ -156,6 +170,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
     setHead({ supplier_name: '', invoice_number: '', date: todayStr() });
     setScannedNotice(false);
     setScanEngine(null);
+    setScannedBillTotal(0);
     setScanElapsed(0);
 
     setScanBusy(true);
@@ -274,9 +289,13 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         return;
       }
 
-      // FIX 1: Full replace of lines
+      // FIX 1: Full replace of lines (preserve bill item name & MRP for unmatched items / quick-add)
       setLines(parsed.items.map((it) => ({
         medicine_id: it.medicine_id || null,
+        name: it.name || '',
+        matchedName: it.matchedName || '',
+        rawLine: it.rawLine || '',
+        mrp: it.mrp || '',
         batch_number: it.batch_number || defaultBatch(),
         expiry_date: it.expiry_date || defaultExpiry(),
         quantity: it.quantity || '',
@@ -291,6 +310,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       const isFallback = parsed.engine && (parsed.engine.includes('fallback') || parsed.engine.includes('tesseract'));
       setScannedNotice(true);
       setScanEngine(parsed.engine || 'nvidia:qwen4-35b-a3b');
+      setScannedBillTotal(Number(parsed.total) || 0);
       setOpen(true);
       if (isFallback) {
         setSnack({ severity: 'warning', message: 'Offline scan used — please review items carefully before saving.' });
@@ -385,17 +405,32 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
     setLines([{ ...EMPTY_LINE }]);
     setScannedNotice(false);
     setScanEngine(null);
+    setScannedBillTotal(0);
     setOpen(true);
     api('/api/medicines').then(setMedicines).catch(() => {});
   };
 
   const setLine = (i, patch) => setLines(lines.map((l, idx) => {
     if (idx !== i) return l;
-    const isFieldEdit = ['medicine_id', 'batch_number', 'expiry_date', 'quantity', 'buy_price'].some((k) => k in patch);
-    if (isFieldEdit && !('serverIssues' in patch)) {
-      return { ...l, ...patch, serverStatus: 'ready', serverIssues: [], hasServerIssues: false };
+    const next = { ...l, ...patch };
+    if (Array.isArray(l.serverIssues) && l.serverIssues.length > 0 && !('serverIssues' in patch)) {
+      let remaining = l.serverIssues.filter((iss) => {
+        if ('expiry_date' in patch && /expiry/i.test(iss)) return false;
+        if ('batch_number' in patch && /batch/i.test(iss)) return false;
+        if (('quantity' in patch || 'buy_price' in patch) && /qty|rate|amount|sum/i.test(iss)) return false;
+        return true;
+      });
+      if ('expiry_date' in patch && /^\d{4}-\d{2}-\d{2}$/.test(patch.expiry_date)) {
+        const expDate = new Date(`${patch.expiry_date}T23:59:59Z`);
+        if (!isNaN(expDate) && expDate < new Date() && !remaining.some((iss) => /expiry/i.test(iss))) {
+          remaining = [...remaining, 'expiry date is in the past'];
+        }
+      }
+      next.serverIssues = remaining;
+      next.serverStatus = remaining.length > 0 ? 'needs_fix' : 'ready';
+      next.hasServerIssues = remaining.length > 0;
     }
-    return { ...l, ...patch };
+    return next;
   }));
 
   const lineTotal = (l) => (Number(l.quantity) || 0) * (Number(l.buy_price) || 0);
@@ -403,12 +438,85 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
   const isLineValid = (l) => Boolean(
     l &&
     l.medicine_id &&
+    l.batch_number && l.batch_number.trim() &&
+    /^\d{4}-\d{2}-\d{2}$/.test(l.expiry_date) &&
     Number(l.quantity) > 0 &&
     Number(l.buy_price) >= 0 &&
-    l.buy_price !== ''
+    l.buy_price !== '' &&
+    l.serverStatus !== 'needs_fix' &&
+    !(Array.isArray(l.serverIssues) && l.serverIssues.length > 0)
   );
   const countValid = (items = lines) => (items || []).filter(isLineValid).length;
   const canSave = lines.length > 0 && lines.every(isLineValid);
+
+  const openQuickAddMedicine = (lineIndex, line) => {
+    const cleanName = String(line?.name || line?.matchedName || '').trim();
+    const buyVal = Number(line?.buy_price) > 0 ? String(line.buy_price) : '';
+    const mrpVal = Number(line?.mrp) > 0 ? String(line.mrp) : '';
+    setQuickAdd({
+      lineIndex,
+      name: cleanName,
+      company: '',
+      type: guessMedicineType(cleanName),
+      buy_price: buyVal,
+      sell_price: mrpVal,
+      gst_rate: 12,
+    });
+  };
+
+  const submitQuickAddMedicine = async (e) => {
+    if (e) e.preventDefault();
+    if (!quickAdd) return;
+    if (!quickAdd.name.trim() || !quickAdd.company.trim()) {
+      setSnack({ severity: 'error', message: 'Medicine name aur company zaroori hain' });
+      return;
+    }
+    if (!(Number(quickAdd.sell_price) > 0)) {
+      setSnack({ severity: 'error', message: 'Sell price (MRP) 0 se zyada honi chahiye' });
+      return;
+    }
+    setQuickAddBusy(true);
+    try {
+      const payload = {
+        name: quickAdd.name.trim(),
+        company: quickAdd.company.trim(),
+        type: quickAdd.type || 'Tablet',
+        buy_price: Number(quickAdd.buy_price) || 0,
+        sell_price: Number(quickAdd.sell_price),
+        gst_rate: Number(quickAdd.gst_rate) || 0,
+      };
+      let createdId;
+      try {
+        const res = await api('/api/medicines', { method: 'POST', body: payload });
+        createdId = res.id;
+      } catch (err) {
+        if (err?.status === 409 && err?.existing_medicine_id) {
+          createdId = err.existing_medicine_id;
+        } else {
+          throw err;
+        }
+      }
+      const updatedList = await api('/api/medicines').catch(() => null);
+      if (Array.isArray(updatedList)) {
+        setMedicines(updatedList);
+      } else {
+        setMedicines((prev) => [...prev, { id: createdId, ...payload }]);
+      }
+      const targetLine = lines[quickAdd.lineIndex];
+      setLine(quickAdd.lineIndex, {
+        medicine_id: createdId,
+        buy_price: targetLine?.buy_price ? targetLine.buy_price : (payload.buy_price ? String(payload.buy_price) : ''),
+        candidates: [],
+        lowConfidence: false,
+      });
+      setSnack({ severity: 'success', message: `"${payload.name}" catalog me add ho gaya aur select ho gaya` });
+      setQuickAdd(null);
+    } catch (err) {
+      setSnack({ severity: 'error', message: err.message || 'Failed to add medicine' });
+    } finally {
+      setQuickAddBusy(false);
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -854,6 +962,8 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
                medicines={medicines} 
                scannedNotice={scannedNotice} 
                scanEngine={scanEngine}
+               scannedBillTotal={scannedBillTotal}
+               onQuickAddMedicine={isOwner ? openQuickAddMedicine : null}
             />
           ) : (
             <TableContainer>
@@ -978,7 +1088,14 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           </Alert>
         </DialogContent>
         <DialogActions sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 10, borderTop: '1px solid #ddd', px: 3, pb: 2, flexWrap: 'wrap', gap: 1 }}>
-          <Typography sx={{ flexGrow: 1, fontWeight: 800, fontSize: 18 }}>Total: {fmt(grandTotal)}</Typography>
+          <Box sx={{ flexGrow: 1 }}>
+            <Typography sx={{ fontWeight: 800, fontSize: 18 }}>Total: {fmt(grandTotal)}</Typography>
+            {scannedNotice && scannedBillTotal > 0 && Math.abs(scannedBillTotal - grandTotal) > 1 && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                Bill total incl. tax: {fmt(scannedBillTotal)}
+              </Typography>
+            )}
+          </Box>
           <Button onClick={() => setOpen(false)}>Cancel</Button>
           
           <Button 
@@ -1254,6 +1371,74 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       </Dialog>
 
       <UpgradeDialog open={!!upgrade} onClose={() => setUpgrade(null)} feature={upgrade?.feature} requiredTier={upgrade?.requiredTier} />
+
+      {/* Quick-Add New Medicine Modal (triggered from scanned bill review cards) */}
+      <Dialog open={!!quickAdd} onClose={() => !quickAddBusy && setQuickAdd(null)} maxWidth="xs" fullWidth>
+        <form onSubmit={submitQuickAddMedicine}>
+          <DialogTitle>Add New Medicine to Catalog</DialogTitle>
+          <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '10px !important' }}>
+            <TextField
+              size="small"
+              label="Medicine Name *"
+              required
+              value={quickAdd?.name || ''}
+              onChange={(e) => setQuickAdd((q) => ({ ...q, name: e.target.value }))}
+            />
+            <TextField
+              size="small"
+              label="Company / Brand *"
+              required
+              placeholder="e.g. Cipla, Sun Pharma, Generic"
+              value={quickAdd?.company || ''}
+              onChange={(e) => setQuickAdd((q) => ({ ...q, company: e.target.value }))}
+            />
+            <TextField
+              size="small"
+              select
+              label="Type"
+              value={quickAdd?.type || 'Tablet'}
+              onChange={(e) => setQuickAdd((q) => ({ ...q, type: e.target.value }))}
+            >
+              {MEDICINE_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+            </TextField>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+              <TextField
+                size="small"
+                label="Buy Price (₹)"
+                type="number"
+                inputProps={{ min: 0, step: '0.01' }}
+                value={quickAdd?.buy_price || ''}
+                onChange={(e) => setQuickAdd((q) => ({ ...q, buy_price: e.target.value }))}
+              />
+              <TextField
+                size="small"
+                label="Sell Price / MRP (₹) *"
+                type="number"
+                required
+                inputProps={{ min: 0.01, step: '0.01' }}
+                value={quickAdd?.sell_price || ''}
+                onChange={(e) => setQuickAdd((q) => ({ ...q, sell_price: e.target.value }))}
+              />
+            </Box>
+            <TextField
+              size="small"
+              select
+              label="GST Rate (%)"
+              value={quickAdd?.gst_rate ?? 12}
+              onChange={(e) => setQuickAdd((q) => ({ ...q, gst_rate: e.target.value }))}
+            >
+              {GST_RATES.map((g) => <MenuItem key={g} value={g}>{g}%</MenuItem>)}
+            </TextField>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            <Button onClick={() => setQuickAdd(null)} disabled={quickAddBusy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={quickAddBusy}>
+              {quickAddBusy ? 'Adding…' : 'Add & Select'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
       <Snackbar open={!!snack} autoHideDuration={4500} onClose={() => setSnack(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         {snack && <Alert severity={snack.severity} onClose={() => setSnack(null)} sx={{ width: '100%' }}>{snack.message}</Alert>}
       </Snackbar>
