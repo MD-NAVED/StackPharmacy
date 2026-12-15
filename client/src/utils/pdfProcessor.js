@@ -171,7 +171,7 @@ export async function parseInvoicePDF(
         }
 
         const scanPct = Math.round(20 + ((i - 0.2) / maxPages) * 70);
-        onProgress(`🛡️ AI Scan (NVIDIA NIM) page ${i} of ${maxPages}…`, scanPct, {
+        onProgress(`🛡️ AI Scan page ${i} of ${maxPages}…`, scanPct, {
           page: i,
           totalPages: maxPages,
           stage: 'scanning',
@@ -263,7 +263,7 @@ export async function parseInvoicePDF(
        finalParsed.items.push(...textParsed.items);
     }
     
-    finalParsed.engine = hasGemini ? (geminiEngineName || 'nvidia:nemotron-3.5-parse') : 'tesseract';
+    finalParsed.engine = hasGemini ? (geminiEngineName || 'nvidia:qwen4-35b-a3b') : 'tesseract';
 
     onProgress('Complete!', 100, { page: pdf.numPages, totalPages: pdf.numPages, stage: 'done', thumbnails });
     return finalParsed;

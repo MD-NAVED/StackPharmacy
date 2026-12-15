@@ -53,7 +53,7 @@ function normalizeDate(rawDate) {
  * - Enforces minimum payload threshold (~500KB-1.5MB) and rejects thumbnail downscaling.
  * - Logs dimensions and byte size with tag SCAN_DEBUG.
  */
-export async function compressImage(file, maxLongEdge = 2000, quality = 0.92) {
+export async function compressImage(file, maxLongEdge = 1600, quality = 0.85) {
   if (!file || typeof window === 'undefined' || (!window.createImageBitmap && !window.Image)) {
     addScanLog('COMPRESSION', { note: 'No canvas/image API, sending raw file', size: file?.size });
     return file;
@@ -94,10 +94,8 @@ export async function compressImage(file, maxLongEdge = 2000, quality = 0.92) {
         canvas.height = 0;
 
         if (blob) {
-          // If compressed blob is below 500KB but original file was >= 500KB and within 4MB,
-          // prefer the higher-resolution original to preserve thermal print contrast
           let finalBlob = blob;
-          if (blob.size < 500 * 1024 && file.size >= 500 * 1024 && file.size <= 4 * 1024 * 1024) {
+          if (blob.size > file.size && file.size <= 1.5 * 1024 * 1024) {
             finalBlob = file;
           }
           addScanLog('COMPRESSION', {
@@ -137,7 +135,7 @@ export async function compressImage(file, maxLongEdge = 2000, quality = 0.92) {
           canvas.width = 0;
           canvas.height = 0;
           let finalBlob = blob || file;
-          if (blob && blob.size < 500 * 1024 && file.size >= 500 * 1024 && file.size <= 4 * 1024 * 1024) {
+          if (blob && blob.size > file.size && file.size <= 1.5 * 1024 * 1024) {
             finalBlob = file;
           }
           addScanLog('COMPRESSION', {
@@ -594,7 +592,7 @@ export async function parseInvoiceViaServer(base64Image, medicinesList, options 
   }
   
   return {
-    engine: data.engine || 'nvidia:nemotron-3.5-parse',
+    engine: data.engine || 'nvidia:qwen4-35b-a3b',
     supplier_name: data.distributor || data.supplier_name || '',
     invoice_number: data.bill_no || data.invoice_number || '',
     date: data.date || data.invoice_date || '',
@@ -655,10 +653,10 @@ export async function parseInvoiceFile(file, medicinesList = [], onProgress = ()
 
   // Regular Image Flow
   onProgress('Compressing invoice image for mobile…', 10);
-  const compressedBlob = await compressImage(file, 2000, 0.92);
+  const compressedBlob = await compressImage(file, 1600, 0.85);
   
   try {
-    onProgress('🛡️ AI Scan (NVIDIA NIM) - Processing...', 50, { stage: 'cloud_scan' });
+    onProgress('🛡️ AI Scan — Processing...', 50, { stage: 'cloud_scan' });
     // Convert blob to base64
     const base64 = await new Promise((resolve) => {
       const reader = new FileReader();
@@ -666,7 +664,7 @@ export async function parseInvoiceFile(file, medicinesList = [], onProgress = ()
       reader.readAsDataURL(compressedBlob);
     });
     const parsed = await parseInvoiceViaServer(base64, medicinesList, options);
-    console.log(`[Invoice Scanner] engine=${parsed.engine || 'nvidia:nemotron-3.5-parse'} completed successfully`);
+    console.log(`[Invoice Scanner] engine=${parsed.engine || 'nvidia:qwen4-35b-a3b'} completed successfully`);
     onProgress('Complete!', 100, { stage: 'done' });
     return parsed;
   } catch (err) {
@@ -675,11 +673,19 @@ export async function parseInvoiceFile(file, medicinesList = [], onProgress = ()
       throw err;
     }
 
-    const isMisconfigured = err.data?.misconfigured || 
-      err.status === 404 || 
-      err.status === 400 || 
-      err.data?.stage === 'MODEL_CONFIG_ERROR' || 
-      err.data?.stage === 'API_KEY_CHECK';
+    const isPayloadError = err.status === 400 && (
+      err.data?.stage === 'PAYLOAD_SIZE' ||
+      err.data?.stage === 'PAYLOAD_VALIDATION'
+    );
+    if (isPayloadError) {
+      throw err;
+    }
+
+    const isMisconfigured = Boolean(
+      err.data?.misconfigured ||
+      err.data?.stage === 'MODEL_CONFIG_ERROR' ||
+      err.data?.stage === 'API_KEY_CHECK'
+    );
 
     addScanLog('FAILURE', {
       failed_stage: isMisconfigured ? 'MODEL_MISCONFIGURED' : 'AI_SCAN_ENGINE',

@@ -1095,7 +1095,7 @@ const verifyAiModelHealth = async () => {
     const latency_ms = Date.now() - startTime;
     if (res.ok) {
       logScanDebug('MODEL_HEALTH', { status: 'PASSED', provider: 'nvidia', latency_ms });
-      console.log(`[SCAN_DEBUG] MODEL_HEALTH: PASSED (provider: nvidia:nemotron-parse, verified in ${latency_ms}ms)`);
+      console.log(`[SCAN_DEBUG] MODEL_HEALTH: PASSED (provider: nvidia:qwen4-35b-a3b, verified in ${latency_ms}ms)`);
       return true;
     }
   } catch (err) {
@@ -1217,7 +1217,10 @@ const scanInvoiceHandler = async (req, res, next) => {
         return res.status(400).json({ error: 'image_base64 is required', stage: 'PAYLOAD_VALIDATION' });
       }
       
-      const base64Data = image_base64.replace(/^data:image\/\w+;base64,/, '');
+      const rawStr = String(image_base64);
+      const mimeMatch = rawStr.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,/i);
+      const mimeType = mimeMatch ? (mimeMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : mimeMatch[1].toLowerCase()) : 'image/jpeg';
+      const base64Data = rawStr.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
       
       // 4MB server-side guard (allows high-contrast, high-res bill images)
       const bufferSize = Buffer.byteLength(base64Data, 'base64');
@@ -1230,15 +1233,16 @@ const scanInvoiceHandler = async (req, res, next) => {
 
       const prompt = `You are given a PHOTO of a thermal-printed purchase bill from an Indian medicine distributor. The print may be faded, small, tilted or have glare. Extract every medicine line item: name (as printed), batch number (batch_number), expiry date (expiry), quantity (qty), unit/pack if visible, rate, amount. Rules: Output STRICT JSON only: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"rate":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}. Copy names EXACTLY as printed. Do NOT correct spellings or guess medicine names. If a field is unreadable use null. If the whole bill is unreadable return {"items":[],"error":"unreadable_bill"}. Never invent items not visible on the bill.`;
 
-      // ─── PRIMARY AI ENGINE: NVIDIA NIM (Nemotron 3.5 Parse & MiniMax M3.1 Flash) ───
-      logScanDebug('PRIMARY_AI_CALL', { provider: 'nvidia', engine: 'nvidia:nemotron-3.5-parse' });
+      // ─── PRIMARY AI ENGINE: NVIDIA NIM (Qwen4 35B Vision) + Hedged Gemini + MiniMax Backup ───
+      logScanDebug('PRIMARY_AI_CALL', { provider: 'nvidia', engine: 'nvidia:qwen4-35b-a3b', mimeType });
       const nvidiaResult = await executeNvidiaTier({
         base64Data,
+        mimeType,
         prompt,
         storeId: req.storeId,
         pool,
         startTime,
-        maxTotalBudgetMs: 25000,
+        maxTotalBudgetMs: process.env.VERCEL ? 9000 : 24000,
         logScanDebug,
         validateParsedItems
       });

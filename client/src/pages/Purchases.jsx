@@ -292,7 +292,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       const isFallback = parsed.engine && (parsed.engine.includes('fallback') || parsed.engine.includes('tesseract'));
       const isNvidia = parsed.engine && parsed.engine.startsWith('nvidia:');
       setScannedNotice(true);
-      setScanEngine(parsed.engine || 'nvidia:nemotron-3.5-parse');
+      setScanEngine(parsed.engine || 'nvidia:qwen4-35b-a3b');
       setOpen(true);
       if (isFallback) {
         setSnack({ severity: 'warning', message: 'Cloud scan unavailable; using offline mode. Review items carefully.' });
@@ -321,10 +321,17 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       setScanEngine(null);
       setOpen(false);
 
-      // FIX B.2: Honest message
+      // FIX B.2: Honest message (preserve specific validation/rate-limit feedback instead of masking)
+      const errMsg = String(err?.message || '');
+      const isSpecificError =
+        err?.status === 429 ||
+        err?.status === 400 ||
+        /rate limit|slow down|exceeds 4MB|too many requests|misconfigured/i.test(errMsg);
       setSnack({
         severity: 'warning',
-        message: 'Scan failed — AI service busy. Please try again in a minute, or use manual entry.',
+        message: isSpecificError && errMsg
+          ? errMsg
+          : 'Scan failed — AI service busy. Please try again in a minute, or use manual entry.',
       });
     } finally {
       setScanBusy(false);

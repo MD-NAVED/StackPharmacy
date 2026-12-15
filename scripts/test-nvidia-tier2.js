@@ -55,17 +55,17 @@ async function run() {
   const modelsData = await modelsRes.json();
   const allModels = (modelsData.data || []).map(m => m.id);
 
-  const m1Id = allModels.find(id => id === 'nvidia/nemotron-parse');
+  const m1Id = allModels.find(id => id === 'qwen/qwen4-35b-a3b');
   const m2Id = allModels.find(id => id === 'minimaxai/minimax-m3.1-flash');
-  const m2AltId = allModels.find(id => id === 'mistralai/mistral-large-4-1t-a52b');
+  const m2AltId = allModels.find(id => id === 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning');
 
-  console.log('Confirmed M1 Parse Model ID:      ', m1Id);
+  console.log('Confirmed M1 Vision Model ID:     ', m1Id);
   console.log('Confirmed M2 Vision Model ID:     ', m2Id);
   console.log('Confirmed M2 Alternative Model ID:', m2AltId);
 
-  assert(m1Id, 'M1 model nvidia/nemotron-parse must exist in NVIDIA catalog');
+  assert(m1Id, 'M1 model qwen/qwen4-35b-a3b must exist in NVIDIA catalog');
   assert(m2Id, 'M2 model minimaxai/minimax-m3.1-flash must exist in NVIDIA catalog');
-  assert(m2AltId, 'Alternative model mistralai/mistral-large-4-1t-a52b must exist in NVIDIA catalog');
+  assert(m2AltId, 'Alternative model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning must exist in NVIDIA catalog');
   console.log('✓ A4 PASSED: Model IDs verified against live NVIDIA NIM catalog.\n');
 
   // ──────────────────────────────────────────────────────────────────────────
