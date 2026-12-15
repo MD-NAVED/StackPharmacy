@@ -354,11 +354,11 @@ export function parseInvoiceText(rawText, medicinesList = []) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (itemsStartIndex === -1) {
-      if (/\b(?:SR\.?|S\.?NO|ITEM|PARTICULAR|DESCRIPTION|MEDICINE)\b/i.test(line) && /\b(?:ITEM|DESC|QTY|RATE|PRICE|AMOUNT|BATCH)\b/i.test(line)) {
+      if (/\b(?:SR\.?|S\.?NO|ITEM|PARTICULAR|PRODUCT|DESCRIPTION|MEDICINE)\b/i.test(line) && /\b(?:PRODUCT|ITEM|DESC|QTY|RATE|PRICE|AMOUNT|BATCH|VALUE|MRP)\b/i.test(line)) {
         itemsStartIndex = i + 1;
       }
     } else {
-      if (/\b(?:TOTAL\s*(?:QTY|ITEMS|COUNT|STRIPS)|TAXABLE\s*VALUE|SUBTOTAL|GRAND\s*TOTAL|NET\s*(?:PAYABLE|AMOUNT)|CGST|SGST|IGST)\b/i.test(line)) {
+      if (/^\s*total\b|\b(?:TOTAL\s*(?:QTY|ITEMS|COUNT|STRIPS)|TAXABLE\s*VALUE|SUBTOTAL|GRAND\s*TOTAL|NET\s*(?:PAYABLE|AMOUNT)|CGST|SGST|IGST)\b/i.test(line)) {
         itemsEndIndex = i;
         break;
       }
@@ -420,12 +420,13 @@ export function parseInvoiceText(rawText, medicinesList = []) {
     const combinedBlockText = block.join(' ');
 
     const qtyMatch = combinedBlockText.match(/\b(?:QTY|QNTY)[\s:\.]*(\d+)/i)
+      || combinedBlockText.match(/\b(\d{1,4})\s*(?:nos|pcs|box|pkt|strip|strips|tab|tabs|tbs|btl|pkg)\b/i)
       || combinedBlockText.match(/\b(\d{1,4})\s*(?:nos|pcs|box|pkt|strip|strips|tab|tabs)?\b(?!\s*(?:mg|ml|mcg|gm|g|iu|%)\b)/i);
     const priceMatch = combinedBlockText.match(/\b(?:RATE|P\.?RATE|PRICE|COST)[\s:\.]*₹?\s*(\d+(?:\.\d+)?)/i);
     const amtMatch = combinedBlockText.match(/\b(?:AMT|AMOUNT|TOTAL)[\s:\.]*₹?\s*(\d+(?:\.\d+)?)/i);
     const batchMatch = combinedBlockText.match(/\b(?:B\.?NO|BATCH|BNO|B\/N)[\s:\.]*([A-Z0-9\-]+)/i);
-    const expMatch = combinedBlockText.match(/\b(?:EXP|EXPIRY)[\s:\.]*(\d{1,2}[\/\.-]\d{2,4})/i)
-      || combinedBlockText.match(/\b(0[1-9]|1[0-2])[\/\.-](\d{2}|\d{4})\b/);
+    const expMatch = combinedBlockText.match(/\b(?:EXP|EXPIRY)[\s:\.]*(\d{1,2}[\/\.-]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s\/\.-]+\d{2,4})/i)
+      || combinedBlockText.match(/\b(0[1-9]|1[0-2])[\/\-](20\d{2}|[2-4]\d)\b/);
 
     let firstLine = block[0];
     let itemName = firstLine.replace(/^\s*\d{1,3}[\.\)\s\-]+/, '').trim();
@@ -435,19 +436,73 @@ export function parseInvoiceText(rawText, medicinesList = []) {
       continue;
     }
 
-    if (!itemName || itemName.length < 2) continue;
-    if (/^(?:SR|ITEM|PARTICULAR|DESCRIPTION|RETAILER|TOTAL|TAX|GST|DISCOUNT|DISTRIBUTOR|SUPPLIER|INV(?:OICE)?\s*(?:NO|NUM|#|:)|DATE\s*:|DT\s*:|GSTIN)/i.test(itemName)) continue;
-
     let qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 0;
     let rate = priceMatch ? parseFloat(priceMatch[1]) : 0;
     let amount = amtMatch ? parseFloat(amtMatch[1]) : (qty * rate);
+    let batchStr = batchMatch ? batchMatch[1].trim() : '';
+    let expStr = expMatch ? normalizeDate(expMatch[1] && expMatch[2] ? `${expMatch[1]}/${expMatch[2]}` : expMatch[1]) : '';
+    let mrpVal = '';
+
+    // Structured tabular row fallback (ideal for digital distributor PDF tables without "Rate:" labels)
+    if (!priceMatch && /^\s*\d{1,3}[\.\)\s]+[A-Za-z]/.test(firstLine)) {
+      const stripped = firstLine.replace(/^\s*\d{1,3}[\.\)\s]+/, '').trim();
+      const dateTokens = stripped.match(/\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s\/\.-]+\d{2,4}|(?:0[1-9]|1[0-2])[\/\-](?:20\d{2}|[2-4]\d))\b/gi) || [];
+      if (!expStr && dateTokens.length > 0) {
+        expStr = normalizeDate(dateTokens[dateTokens.length - 1]);
+      }
+
+      const qtyUnitM = stripped.match(/\b(\d{1,4})\s*(?:TBS|TAB|TABS|BTL|PKG|NOS|PCS|BOX|PKT|STRIP|STRIPS|CAP|CAPS)\b/i);
+      if (qtyUnitM) qty = parseInt(qtyUnitM[1], 10);
+
+      const decimalNums = (stripped.match(/\b[\d,]+\.\d{1,2}\b/g) || [])
+        .map((n) => parseFloat(n.replace(/,/g, '')))
+        .filter((n) => Number.isFinite(n));
+      if (decimalNums.length >= 2) {
+        amount = decimalNums[decimalNums.length - 1];
+        if (qty > 0 && amount > 0 && (amount / qty) <= 5000) {
+          rate = Number((amount / qty).toFixed(2));
+        } else {
+          rate = decimalNums[decimalNums.length - 2];
+        }
+        if (decimalNums.length >= 3 && decimalNums[0] > rate) {
+          mrpVal = String(decimalNums[0]);
+        }
+      }
+
+      const cutIdxCandidates = [];
+      if (dateTokens.length > 0) {
+        const dIdx = stripped.indexOf(dateTokens[0]);
+        if (dIdx > 2) cutIdxCandidates.push(dIdx);
+      }
+      if (qtyUnitM && qtyUnitM.index > 2) cutIdxCandidates.push(qtyUnitM.index);
+      const firstDecimalM = stripped.match(/\b[\d,]+\.\d{1,2}\b/);
+      if (firstDecimalM && firstDecimalM.index > 2) cutIdxCandidates.push(firstDecimalM.index);
+
+      if (cutIdxCandidates.length > 0) {
+        let prefix = stripped.slice(0, Math.min(...cutIdxCandidates)).trim();
+        // If the last token before MFG/EXP date looks like a batch code (e.g. A1, 30045031, C23456), separate it
+        const parts = prefix.split(/\s+/);
+        if (parts.length >= 2) {
+          const lastTok = parts[parts.length - 1];
+          const isBatchTok = /^[A-Za-z0-9\-\/]{2,16}$/.test(lastTok) &&
+            (/\d/.test(lastTok) || /^[A-Z]{1,3}\d+$/i.test(lastTok)) &&
+            !/^(?:mg|ml|mcg|gm|g|iu)$/i.test(lastTok) &&
+            !/(?:mg|ml|mcg|gm|iu|\))$/i.test(lastTok);
+          if (isBatchTok) {
+            if (!batchStr) batchStr = lastTok;
+            prefix = parts.slice(0, -1).join(' ').trim();
+          }
+        }
+        if (prefix.length >= 2) itemName = prefix;
+      }
+    }
+
+    if (!itemName || itemName.length < 2) continue;
+    if (/^(?:SR|ITEM|PARTICULAR|DESCRIPTION|RETAILER|TOTAL|TAX|GST|DISCOUNT|DISTRIBUTOR|SUPPLIER|INV(?:OICE)?\s*(?:NO|NUM|#|:)|DATE\s*:|DT\s*:|GSTIN)/i.test(itemName)) continue;
 
     if (amount === 0 && qty > 0 && rate > 0) {
       amount = parseFloat((qty * rate).toFixed(2));
     }
-
-    const batchStr = batchMatch ? batchMatch[1].trim() : '';
-    const expStr = expMatch ? normalizeDate(expMatch[1]) : '';
 
     const matchResult = scoreMedicineMatches(itemName, medicinesList);
     const { topMatch, candidates, isConfident } = matchResult;
@@ -485,6 +540,7 @@ export function parseInvoiceText(rawText, medicinesList = []) {
       qty: qty || '',
       buy_price: rate ? String(rate) : '',
       rate: rate || '',
+      mrp: mrpVal || '',
       amount: amount || (qty * rate),
       status: itemStatus,
       issues,
@@ -639,6 +695,7 @@ export async function parseInvoiceViaServer(base64Image, medicinesList, options 
         free_quantity: item.free_quantity !== null && item.free_quantity !== undefined ? String(item.free_quantity) : '',
         buy_price: rateStr,
         mrp: mrpStr,
+        catalog_match: item.catalog_match || null,
         rawLine: `${itemName} ${item.batch_number || ''} ${item.expiry || ''} ${qtyStr} ${rateStr}`.trim(),
         serverStatus: serverStatus || 'ready',
         serverIssues,

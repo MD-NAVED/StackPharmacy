@@ -223,9 +223,19 @@ export default function MobileReviewList({
 
                   {!med && billLabel && (
                     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.2, p: 1, bgcolor: '#fff8e1', borderRadius: 1, border: '1px solid #ffe082' }}>
-                      <Typography variant="caption" sx={{ color: '#5d4037', fontWeight: 600 }}>
-                        From bill: &ldquo;{billLabel}&rdquo;
-                      </Typography>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="caption" sx={{ color: '#5d4037', fontWeight: 600, display: 'block' }}>
+                          From bill: &ldquo;{billLabel}&rdquo;
+                        </Typography>
+                        {item.catalog_match && (
+                          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', fontSize: 11 }}>
+                            Catalog match: {item.catalog_match.company || 'Generic'}
+                            {item.catalog_match.salt ? ` · ${item.catalog_match.salt}` : ''}
+                            {item.catalog_match.hsn_code ? ` · HSN ${item.catalog_match.hsn_code}` : ''}
+                            {item.catalog_match.gst_rate != null ? ` · ${item.catalog_match.gst_rate}% GST` : ''}
+                          </Typography>
+                        )}
+                      </Box>
                       {onQuickAddMedicine && (
                         <Button
                           size="small"

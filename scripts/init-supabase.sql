@@ -405,3 +405,37 @@ INSERT INTO companies (name, slug, aliases, logo_url) VALUES
   ('Boehringer Ingelheim',  'boehringer-ingelheim',  '',                                      'https://www.google.com/s2/favicons?domain_url=https://www.boehringer-ingelheim.com&sz=128'),
   ('Bayer',                 'bayer',                 '',                                      'https://www.google.com/s2/favicons?domain_url=https://www.bayer.com&sz=128')
 ON CONFLICT (slug) DO NOTHING;
+
+-- ----------------------------------------------------------------------------
+-- 16. Shared Global Master Catalog & Scan Result Cache
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS master_catalog (
+  id           SERIAL PRIMARY KEY,
+  name         TEXT NOT NULL,
+  company      TEXT NOT NULL DEFAULT '',
+  category     VARCHAR(30) NOT NULL DEFAULT 'medicine',
+  type         VARCHAR(40) NOT NULL DEFAULT 'Tablet',
+  salt         VARCHAR(255) NOT NULL DEFAULT '',
+  hsn_code     VARCHAR(20) NOT NULL DEFAULT '',
+  gst_rate     NUMERIC(5, 2) NOT NULL DEFAULT 12.00,
+  mrp          NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  barcode      VARCHAR(100) NOT NULL DEFAULT '',
+  usage_count  INTEGER NOT NULL DEFAULT 1,
+  source       VARCHAR(30) NOT NULL DEFAULT 'system',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_master_catalog_name_company ON master_catalog (lower(name), lower(company));
+CREATE INDEX IF NOT EXISTS idx_master_catalog_barcode ON master_catalog (barcode) WHERE barcode <> '';
+CREATE INDEX IF NOT EXISTS idx_master_catalog_name ON master_catalog (lower(name));
+
+CREATE TABLE IF NOT EXISTS invoice_scan_cache (
+  cache_key    VARCHAR(64) PRIMARY KEY,
+  store_id     INTEGER,
+  result_json  JSONB NOT NULL,
+  engine       VARCHAR(64) NOT NULL DEFAULT 'cache',
+  hit_count    INTEGER NOT NULL DEFAULT 1,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_hit_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_scan_cache_created ON invoice_scan_cache(created_at);

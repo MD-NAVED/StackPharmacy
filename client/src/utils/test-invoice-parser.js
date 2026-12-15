@@ -84,5 +84,28 @@ check('incomplete item has empty quantity (not defaulted to 10)', it3.quantity =
 check('incomplete item has empty buy_price (not defaulted to 0)', it3.buy_price === '');
 check('incomplete item batch preserved', it3.batch_number === 'INCBAT99');
 
+// 5. Digital distributor PDF table row parsing (zero-API fast path)
+const digitalPdfSample = `
+MediCare Wholesale Pharmacy
+Invoice No. 27
+Invoice Date 13-Dec-2024
+Sr. No. Name of Product Batch No MFG Date Expiry Date HSN / SAC Qty MRP Rate Disc. Taxable Value
+1 Paracetamol 500 mg A1 Dec 2024 Dec 2026 30045031 10 TBS 50.00 40.00 10.00 360.00
+2 Cough Syrup (200ml) 30045031 Jul 2023 Dec 2025 30045031 20 BTL 90.00 80.00 10.00 1440.00
+Total 30 1800.00
+`;
+const parsedTable = parseInvoiceText(digitalPdfSample, mockMedicines);
+check('digital PDF table parsed 2 line items', parsedTable.items.length === 2);
+const t1 = parsedTable.items[0] || {};
+const t2 = parsedTable.items[1] || {};
+check('digital table row 1 matched Paracetamol 500mg', t1.medicine_id === 102);
+check('digital table row 1 batch A1 extracted', t1.batch_number === 'A1');
+check('digital table row 1 expiry Dec 2026 normalized', t1.expiry_date === '2026-12-28');
+check('digital table row 1 qty 10 extracted', t1.quantity === '10');
+check('digital table row 1 net discounted rate 36 extracted', t1.buy_price === '36');
+check('digital table row 1 MRP 50 extracted', t1.mrp === '50');
+check('digital table row 2 batch 30045031 extracted', t2.batch_number === '30045031');
+check('digital table row 2 net discounted rate 72 extracted', t2.buy_price === '72');
+
 console.log(`\nParser tests: ${pass} passed, ${fail} failed\n`);
 if (fail > 0) process.exit(1);

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, TextField, Button, Chip, Snackbar, Alert, Dialog,
   DialogTitle, DialogContent, DialogActions, MenuItem, IconButton, InputAdornment,
-  Paper, Divider, useMediaQuery, CircularProgress, Tooltip, Skeleton,
+  Paper, Divider, useMediaQuery, CircularProgress, Tooltip, Skeleton, Autocomplete,
 } from '@mui/material';
 import { DataGrid } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
@@ -108,6 +108,8 @@ export default function Medicines() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [duplicateDialog, setDuplicateDialog] = useState(null); // { existingMedicineId, name, company, buyPrice }
+  const [masterQuery, setMasterQuery] = useState('');
+  const [masterOptions, setMasterOptions] = useState([]);
 
   const load = useCallback(async (query) => {
     if (query || rows.length === 0) setLoading(true);
@@ -125,7 +127,7 @@ export default function Medicines() {
     return () => clearTimeout(t);
   }, [q, load]);
 
-  const openAdd = () => { setEditing(null); setForm(EMPTY_FORM); setDialogOpen(true); };
+  const openAdd = () => { setEditing(null); setForm(EMPTY_FORM); setMasterQuery(''); setDialogOpen(true); };
   const openEdit = (row) => {
     setEditing(row);
     setForm({
@@ -135,6 +137,32 @@ export default function Medicines() {
       gst_rate: row.gst_rate, low_stock_threshold: row.low_stock_threshold,
     });
     setDialogOpen(true);
+  };
+
+  useEffect(() => {
+    if (!dialogOpen || editing) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api('/api/master-catalog?limit=15&q=' + encodeURIComponent(masterQuery))
+        .then((list) => { if (!cancelled && Array.isArray(list)) setMasterOptions(list); })
+        .catch(() => {});
+    }, 220);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [dialogOpen, editing, masterQuery]);
+
+  const applyMasterOption = (opt) => {
+    if (!opt) return;
+    setForm((f) => ({
+      ...f,
+      name: opt.name || f.name,
+      company: opt.company || f.company,
+      type: MEDICINE_TYPES.includes(opt.type) ? opt.type : f.type,
+      salt: opt.salt || f.salt,
+      hsn_code: opt.hsn_code || f.hsn_code,
+      gst_rate: GST_RATES.includes(Number(opt.gst_rate)) ? Number(opt.gst_rate) : f.gst_rate,
+      sell_price: Number(opt.mrp) > 0 ? String(opt.mrp) : f.sell_price,
+      barcode: opt.barcode || f.barcode,
+    }));
   };
 
   const handleGoToStockIn = (target) => {
@@ -324,6 +352,37 @@ export default function Medicines() {
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editing ? 'Edit Medicine' : 'Add Medicine to Catalog'}</DialogTitle>
         <DialogContent sx={{ pt: '8px !important' }}>
+          {!editing && (
+            <Autocomplete
+              size="small"
+              options={masterOptions}
+              inputValue={masterQuery}
+              onInputChange={(e, v) => setMasterQuery(v)}
+              onChange={(e, v) => applyMasterOption(v)}
+              filterOptions={(x) => x}
+              getOptionLabel={(o) => `${o.name} — ${o.company || 'Generic'}`}
+              renderOption={(props, o) => (
+                <li {...props} key={o.id}>
+                  <Box>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {o.name} {o.category === 'cosmetic' ? '· Cosmetic' : ''}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {o.company || 'Generic'}{o.salt ? ` · ${o.salt}` : ''}{o.hsn_code ? ` · HSN ${o.hsn_code}` : ''}{Number(o.mrp) > 0 ? ` · MRP ₹${o.mrp}` : ''}
+                    </Typography>
+                  </Box>
+                </li>
+              )}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label="Quick-fill from Master Catalog (Medicines & Cosmetics)"
+                  placeholder="Type e.g. Dolo, Pan-D, Nivea, Cetaphil, Sunscreen…"
+                />
+              )}
+              sx={{ mt: 1, mb: 1.5 }}
+            />
+          )}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, mt: 1 }}>
             <TextField label="Medicine Name *" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <TextField label="Company *" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />

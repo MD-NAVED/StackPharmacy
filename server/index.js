@@ -24,6 +24,11 @@ const {
   getRateLimitStatus,
 } = require('./lib/rateLimit');
 const { executeNvidiaTier } = require('./lib/nvidiaNim');
+const {
+  seedStarterMasterCatalog,
+  upsertMasterCatalogItem,
+  matchItemsAgainstMasterCatalog,
+} = require('./lib/masterCatalogSeed');
 
 const app = express();
 
@@ -180,6 +185,11 @@ app.post('/api/cron/cleanup', async (req, res, next) => {
     });
 
     // 3. Delete webhook deduplication events older than 30 days
+    let deletedScanCache = 0;
+    try {
+      deletedScanCache = (await pool.query("DELETE FROM invoice_scan_cache WHERE created_at < NOW() - INTERVAL '14 days'")).rowCount || 0;
+    } catch { /* cache table optional on partial test schemas */ }
+
     let deletedWebhookEvents = 0;
     await transaction(async (client) => {
       const { rowCount } = await client.query("DELETE FROM webhook_events WHERE processed_at < NOW() - INTERVAL '30 days'");
@@ -190,6 +200,7 @@ app.post('/api/cron/cleanup', async (req, res, next) => {
       sessions: deletedSessions,
       login_attempts: deletedLoginAttempts,
       webhook_events: deletedWebhookEvents,
+      invoice_scan_cache: deletedScanCache,
     };
 
     console.log('[Cron Cleanup] Executed daily database hygiene:', JSON.stringify(deleted));
@@ -432,6 +443,43 @@ function ensureSchema() {
       await pool.query("ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(20) NOT NULL DEFAULT ''");
       try { await pool.query('ALTER TABLE sale_items ALTER COLUMN unit_price TYPE NUMERIC(12, 4)'); } catch { /* already widened */ }
       try { await pool.query('ALTER TABLE sale_return_items ALTER COLUMN unit_price TYPE NUMERIC(12, 4)'); } catch { /* already widened */ }
+
+      // Shared global master catalog (medicines + cosmetics/OTC) & SHA-256 scan cache
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS master_catalog (
+          id           SERIAL PRIMARY KEY,
+          name         TEXT NOT NULL,
+          company      TEXT NOT NULL DEFAULT '',
+          category     VARCHAR(30) NOT NULL DEFAULT 'medicine',
+          type         VARCHAR(40) NOT NULL DEFAULT 'Tablet',
+          salt         VARCHAR(255) NOT NULL DEFAULT '',
+          hsn_code     VARCHAR(20) NOT NULL DEFAULT '',
+          gst_rate     NUMERIC(5, 2) NOT NULL DEFAULT 12.00,
+          mrp          NUMERIC(10, 2) NOT NULL DEFAULT 0,
+          barcode      VARCHAR(100) NOT NULL DEFAULT '',
+          usage_count  INTEGER NOT NULL DEFAULT 1,
+          source       VARCHAR(30) NOT NULL DEFAULT 'system',
+          created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_master_catalog_name_company ON master_catalog (lower(name), lower(company))');
+      await pool.query("CREATE INDEX IF NOT EXISTS idx_master_catalog_barcode ON master_catalog (barcode) WHERE barcode <> ''");
+      await pool.query('CREATE INDEX IF NOT EXISTS idx_master_catalog_name ON master_catalog (lower(name))');
+      await seedStarterMasterCatalog(pool);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS invoice_scan_cache (
+          cache_key    VARCHAR(64) PRIMARY KEY,
+          store_id     INTEGER,
+          result_json  JSONB NOT NULL,
+          engine       VARCHAR(64) NOT NULL DEFAULT 'cache',
+          hit_count    INTEGER NOT NULL DEFAULT 1,
+          created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_hit_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await pool.query('CREATE INDEX IF NOT EXISTS idx_scan_cache_created ON invoice_scan_cache(created_at)');
     })().catch((e) => { schemaReadyPromise = null; throw e; });
   }
   return schemaReadyPromise;
@@ -704,7 +752,54 @@ app.post('/api/auth/change-password', requireAuth, async (req, res, next) => {
 });
 
 // ---------------------------------------------------------------------------
-// Medicines (catalog)
+// Medicines (catalog) & Shared Global Master Catalog
+// ---------------------------------------------------------------------------
+app.get('/api/master-catalog', requireAuth, async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const category = String(req.query.category || '').trim().toLowerCase();
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const params = [];
+    const where = [];
+    if (category && category !== 'all') {
+      params.push(category);
+      where.push(`LOWER(category) = $${params.length}`);
+    }
+    if (q) {
+      params.push('%' + q + '%');
+      const likeIdx = params.length;
+      where.push(`(name ILIKE $${likeIdx} OR company ILIKE $${likeIdx} OR salt ILIKE $${likeIdx} OR barcode ILIKE $${likeIdx} OR hsn_code ILIKE $${likeIdx})`);
+      params.push(q.toLowerCase() + '%');
+      const prefixIdx = params.length;
+      params.push(limit);
+      const sql = `
+        SELECT id, name, company, category, type, salt, hsn_code, gst_rate::float8 AS gst_rate, mrp::float8 AS mrp, barcode, usage_count
+        FROM master_catalog
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY CASE WHEN lower(name) LIKE $${prefixIdx} THEN 0 ELSE 1 END, usage_count DESC, name ASC
+        LIMIT $${params.length}`;
+      const { rows } = await pool.query(sql, params);
+      return res.json(rows);
+    }
+    params.push(limit);
+    const sql = `
+      SELECT id, name, company, category, type, salt, hsn_code, gst_rate::float8 AS gst_rate, mrp::float8 AS mrp, barcode, usage_count
+      FROM master_catalog
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY usage_count DESC, name ASC
+      LIMIT $${params.length}`;
+    const { rows } = await pool.query(sql, params);
+    res.json(rows);
+  } catch (e) { next(e); }
+});
+
+app.post('/api/master-catalog/match', requireAuth, async (req, res, next) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 100) : [];
+    const matches = await matchItemsAgainstMasterCatalog(pool, items);
+    res.json({ matches });
+  } catch (e) { next(e); }
+});
 // ---------------------------------------------------------------------------
 app.get('/api/medicines', requireAuth, async (req, res, next) => {
   try {
@@ -830,6 +925,10 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
         [String(type || 'Tablet'), String(shelf || '').trim(), Number(buy_price) || 0, Number(sell_price) || 0,
          Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, hsnVal, existing.id]
       );
+      upsertMasterCatalogItem(pool, {
+        name: nm, company: co, type, salt: slt, hsn_code: hsnVal,
+        gst_rate, mrp: sell_price, barcode: bar, source: 'crowd',
+      }).catch(() => {});
       return res.json({ id: existing.id, restored: true });
     }
 
@@ -838,6 +937,10 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
       [nm, co, String(type || 'Tablet'), String(shelf || '').trim(),
        Number(buy_price) || 0, Number(sell_price) || 0, Number(gst_rate) || 0, Number(low_stock_threshold) || 10, logo, slt, bar, hsnVal, req.storeId]
     );
+    upsertMasterCatalogItem(pool, {
+      name: nm, company: co, type, salt: slt, hsn_code: hsnVal,
+      gst_rate, mrp: sell_price, barcode: bar, source: 'crowd',
+    }).catch(() => {});
     res.json({ id: r.rows[0].id });
   } catch (e) {
     if (e.code === '23505' || String(e.message).includes('unique_medicine_company') || String(e.message).includes('duplicate key') || e.constraint === 'unique_medicine_company' || e.constraint === 'unique_medicine_company_store') {
@@ -1237,6 +1340,56 @@ const scanInvoiceHandler = async (req, res, next) => {
         return res.status(400).json({ error: 'Image exceeds 4MB limit.', stage: 'PAYLOAD_SIZE' });
       }
 
+      const attachMasterCatalogMatches = async (items) => {
+        if (!Array.isArray(items) || items.length === 0) return items;
+        try {
+          const matches = await matchItemsAgainstMasterCatalog(pool, items);
+          return items.map((it, idx) => (
+            matches[idx]
+              ? { ...it, catalog_match: matches[idx] }
+              : it
+          ));
+        } catch {
+          return items;
+        }
+      };
+
+      const faultSimActive = Boolean(
+        process.env.SIMULATE_NVIDIA_429 ||
+        process.env.SIMULATE_503_MODEL ||
+        process.env.SIMULATE_NVIDIA_M1_WEAK ||
+        process.env.MOCK_NVIDIA_M1_JSON ||
+        process.env.MOCK_NVIDIA_M2_JSON
+      );
+      const useCache = !faultSimActive && req.body?.bypass_cache !== true;
+      const cacheKey = crypto.createHash('sha256').update(`${req.storeId || 0}:${base64Data}`).digest('hex');
+
+      if (useCache) {
+        try {
+          const cachedRow = (await pool.query(
+            "SELECT result_json, engine FROM invoice_scan_cache WHERE cache_key = $1 AND created_at > NOW() - INTERVAL '14 days'",
+            [cacheKey]
+          )).rows[0];
+          if (cachedRow && cachedRow.result_json && Array.isArray(cachedRow.result_json.items) && cachedRow.result_json.items.length > 0) {
+            const payload = cachedRow.result_json;
+            const billTotal = Number(payload.total) || 0;
+            const taxableTotal = Number(payload.taxable_amount || payload.subtotal) || 0;
+            const freshValidated = validateParsedItems(payload.items, billTotal, taxableTotal);
+            const enriched = await attachMasterCatalogMatches(freshValidated);
+            pool.query('UPDATE invoice_scan_cache SET hit_count = hit_count + 1, last_hit_at = NOW() WHERE cache_key = $1', [cacheKey]).catch(() => {});
+            const cacheLatency = Date.now() - startTime;
+            logScanDebug('CACHE_HIT', { cache_key: cacheKey.slice(0, 12), latency_ms: cacheLatency, items: enriched.length });
+            return res.json({
+              ...payload,
+              items: enriched,
+              cached: true,
+              engine: payload.engine || cachedRow.engine,
+              debug: { ...(payload.debug || {}), cached: true, latency_ms: cacheLatency },
+            });
+          }
+        } catch { /* non-blocking cache lookup */ }
+      }
+
       const prompt = `You are given a PHOTO of a thermal-printed or laser-printed purchase bill from an Indian medicine distributor. Extract every medicine line item: name (as printed), batch number (batch_number), expiry date (expiry as MM/YYYY e.g. Dec 2026 -> 12/2026), quantity (qty), unit/pack if visible, mrp if printed, rate, discount percentage if printed (discount_pct), and net taxable line amount (amount). Rules: Output STRICT JSON only: {"items":[{"name":"...","batch_number":"...","expiry":"MM/YYYY","qty":0,"mrp":0.0,"rate":0.0,"discount_pct":0.0,"amount":0.0}],"total":0.0,"taxable_amount":0.0,"bill_no":"","date":"","distributor":""}. Copy names EXACTLY as printed. If a field is unreadable use null. If the whole bill is unreadable return {"items":[],"error":"unreadable_bill"}. Never invent items not visible on the bill.`;
 
       // ─── PRIMARY AI ENGINE: NVIDIA NIM (Qwen4 35B Vision) + Hedged Gemini + MiniMax Backup ───
@@ -1254,6 +1407,18 @@ const scanInvoiceHandler = async (req, res, next) => {
       });
 
       if (nvidiaResult) {
+        if (useCache && Array.isArray(nvidiaResult.items) && nvidiaResult.items.length > 0 && !nvidiaResult.error) {
+          pool.query(
+            `INSERT INTO invoice_scan_cache (cache_key, store_id, result_json, engine)
+             VALUES ($1, $2, $3::jsonb, $4)
+             ON CONFLICT (cache_key) DO UPDATE SET
+               result_json = EXCLUDED.result_json,
+               engine = EXCLUDED.engine,
+               last_hit_at = CURRENT_TIMESTAMP`,
+            [cacheKey, req.storeId || null, JSON.stringify(nvidiaResult), String(nvidiaResult.engine || 'vision')]
+          ).catch(() => {});
+        }
+        nvidiaResult.items = await attachMasterCatalogMatches(nvidiaResult.items);
         return res.json(nvidiaResult);
       }
 

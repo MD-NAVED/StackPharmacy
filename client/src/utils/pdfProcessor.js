@@ -101,7 +101,49 @@ export async function extractPdfThumbnails(pdf, maxPages = 10) {
 }
 
 /**
- * Sequentially renders each PDF page to canvas and runs Tesseract OCR.
+ * Reconstructs reading-order text lines from a digital PDF page (`page.getTextContent()`),
+ * grouping chunks by Y-coordinate so tabular columns remain aligned in rows.
+ */
+export async function extractPdfPageTextLines(page) {
+  if (!page || typeof page.getTextContent !== 'function') return '';
+  try {
+    const tc = await page.getTextContent();
+    const rawItems = Array.isArray(tc?.items) ? tc.items : [];
+    const positioned = [];
+    for (const item of rawItems) {
+      const str = String(item?.str || '').trim();
+      if (!str) continue;
+      positioned.push({
+        y: Number(item?.transform?.[5] ?? 0),
+        x: Number(item?.transform?.[4] ?? 0),
+        str,
+      });
+    }
+    if (positioned.length === 0) return '';
+
+    positioned.sort((a, b) => b.y - a.y);
+    const rows = [];
+    for (const chunk of positioned) {
+      const lastRow = rows[rows.length - 1];
+      if (!lastRow || Math.abs(lastRow.anchorY - chunk.y) > 4) {
+        rows.push({ anchorY: chunk.y, chunks: [chunk] });
+      } else {
+        lastRow.chunks.push(chunk);
+      }
+    }
+
+    return rows
+      .map((row) => row.chunks.sort((a, b) => a.x - b.x).map((c) => c.str).join(' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Sequentially renders each PDF page to canvas and parses via Vision API (or offline OCR).
+ * Fast-paths digital-text distributor PDFs using getTextContent() before rendering images (`₹0` API cost).
  * Sequential execution & immediate canvas disposal prevents WebAssembly OOM
  * on budget Android phones.
  */
@@ -116,6 +158,43 @@ export async function parseInvoicePDF(
 
   if (pdf.numPages > 10) {
     throw new Error(`Invoice too long (${pdf.numPages} pages). Maximum 10 pages allowed — please split or contact support.`);
+  }
+
+  // Zero-API digital PDF text fast-path (Tally / Marg / Busy / Zoho generated PDFs)
+  try {
+    onProgress('Checking digital PDF text…', 15, { page: 0, totalPages: pdf.numPages });
+    const fastPages = Math.min(pdf.numPages, 5);
+    const pageStrings = [];
+    for (let i = 1; i <= fastPages; i++) {
+      if (options.signal?.aborted) throw new Error('PDF scan timed out or aborted');
+      const p = await pdf.getPage(i);
+      const txt = await extractPdfPageTextLines(p);
+      if (txt) pageStrings.push(txt);
+      if (p.cleanup) p.cleanup();
+    }
+    const combinedDigitalText = pageStrings.join('\n');
+    if (combinedDigitalText.replace(/\s+/g, '').length >= 80) {
+      const digitalParsed = parseInvoiceText(combinedDigitalText, medicinesList);
+      const items = digitalParsed.items || [];
+      const usableItems = items.filter((it) => Number(it.quantity) > 0 && Number(it.buy_price) > 0);
+      if (items.length >= 1 && usableItems.length >= Math.ceil(items.length * 0.6)) {
+        addScanLog('PDF_TEXT_FASTPATH', {
+          pages: fastPages,
+          text_chars: combinedDigitalText.length,
+          items_count: items.length,
+          usable_items: usableItems.length,
+        });
+        onProgress('Complete!', 100, { page: pdf.numPages, totalPages: pdf.numPages, stage: 'done', thumbnails: [] });
+        return {
+          ...digitalParsed,
+          engine: 'pdf-text',
+          cached: false,
+        };
+      }
+    }
+  } catch (fastErr) {
+    if (options.signal?.aborted) throw fastErr;
+    /* fallback cleanly to rasterized PDF scan below */
   }
 
   // Pre-extract lightweight thumbnails for progress display
@@ -237,7 +316,7 @@ export async function parseInvoicePDF(
     });
 
     // Merge logic
-    let finalParsed = { supplier_name: '', invoice_number: '', date: '', items: [] };
+    let finalParsed = { supplier_name: '', invoice_number: '', date: '', total: 0, items: [] };
     let hasGemini = false;
     let geminiEngineName = null;
     let combinedText = '';
@@ -251,6 +330,7 @@ export async function parseInvoicePDF(
           if (!finalParsed.supplier_name && res.supplier_name) finalParsed.supplier_name = res.supplier_name;
           if (!finalParsed.invoice_number && res.invoice_number) finalParsed.invoice_number = res.invoice_number;
           if (!finalParsed.date && res.date) finalParsed.date = res.date;
+          if (Number(res.total) > Number(finalParsed.total)) finalParsed.total = Number(res.total);
           if (res.items) finalParsed.items.push(...res.items);
        }
     }

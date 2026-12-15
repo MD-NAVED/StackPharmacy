@@ -289,13 +289,14 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         return;
       }
 
-      // FIX 1: Full replace of lines (preserve bill item name & MRP for unmatched items / quick-add)
-      setLines(parsed.items.map((it) => ({
+      // Enrich unmatched digital-PDF / offline items against shared master_catalog (free local SQL lookup)
+      let mappedLines = parsed.items.map((it) => ({
         medicine_id: it.medicine_id || null,
         name: it.name || '',
         matchedName: it.matchedName || '',
         rawLine: it.rawLine || '',
         mrp: it.mrp || '',
+        catalog_match: it.catalog_match || null,
         batch_number: it.batch_number || defaultBatch(),
         expiry_date: it.expiry_date || defaultExpiry(),
         quantity: it.quantity || '',
@@ -305,7 +306,30 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         serverStatus: it.serverStatus || 'ready',
         serverIssues: it.serverIssues || [],
         hasServerIssues: it.hasServerIssues || false,
-      })));
+      }));
+
+      const missingCatalog = mappedLines.filter((l) => !l.medicine_id && !l.catalog_match && l.name);
+      if (missingCatalog.length > 0) {
+        try {
+          const matchRes = await api('/api/master-catalog/match', {
+            method: 'POST',
+            body: { items: missingCatalog.map((l) => ({ name: l.name })) },
+          });
+          if (Array.isArray(matchRes?.matches)) {
+            let mIdx = 0;
+            mappedLines = mappedLines.map((l) => {
+              if (!l.medicine_id && !l.catalog_match && l.name) {
+                const cm = matchRes.matches[mIdx++] || null;
+                return cm ? { ...l, catalog_match: cm } : l;
+              }
+              return l;
+            });
+          }
+        } catch { /* non-blocking catalog suggestion lookup */ }
+      }
+
+      // FIX 1: Full replace of lines (preserve bill item name, MRP & catalog match)
+      setLines(mappedLines);
 
       const isFallback = parsed.engine && (parsed.engine.includes('fallback') || parsed.engine.includes('tesseract'));
       setScannedNotice(true);
@@ -450,17 +474,24 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
   const canSave = lines.length > 0 && lines.every(isLineValid);
 
   const openQuickAddMedicine = (lineIndex, line) => {
-    const cleanName = String(line?.name || line?.matchedName || '').trim();
+    const cm = line?.catalog_match || null;
+    const cleanName = String(cm?.name || line?.name || line?.matchedName || '').trim();
     const buyVal = Number(line?.buy_price) > 0 ? String(line.buy_price) : '';
-    const mrpVal = Number(line?.mrp) > 0 ? String(line.mrp) : '';
+    const mrpVal = Number(line?.mrp) > 0
+      ? String(line.mrp)
+      : (Number(cm?.mrp) > 0 ? String(cm.mrp) : '');
     setQuickAdd({
       lineIndex,
       name: cleanName,
-      company: '',
-      type: guessMedicineType(cleanName),
+      company: cm?.company || '',
+      type: cm?.type || guessMedicineType(cleanName),
+      salt: cm?.salt || '',
+      hsn_code: cm?.hsn_code || '',
+      barcode: cm?.barcode || '',
       buy_price: buyVal,
       sell_price: mrpVal,
-      gst_rate: 12,
+      gst_rate: cm?.gst_rate != null ? cm.gst_rate : 12,
+      fromCatalog: Boolean(cm),
     });
   };
 
@@ -481,6 +512,9 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         name: quickAdd.name.trim(),
         company: quickAdd.company.trim(),
         type: quickAdd.type || 'Tablet',
+        salt: String(quickAdd.salt || '').trim(),
+        hsn_code: String(quickAdd.hsn_code || '').trim(),
+        barcode: String(quickAdd.barcode || '').trim(),
         buy_price: Number(quickAdd.buy_price) || 0,
         sell_price: Number(quickAdd.sell_price),
         gst_rate: Number(quickAdd.gst_rate) || 0,
@@ -1376,10 +1410,15 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       <Dialog open={!!quickAdd} onClose={() => !quickAddBusy && setQuickAdd(null)} maxWidth="xs" fullWidth>
         <form onSubmit={submitQuickAddMedicine}>
           <DialogTitle>Add New Medicine to Catalog</DialogTitle>
-          <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '10px !important' }}>
+          <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.8, pt: '10px !important' }}>
+            {quickAdd?.fromCatalog && (
+              <Alert severity="info" sx={{ py: 0.3, fontSize: 12 }}>
+                Master catalog se company, salt, HSN aur GST pre-fill ho gaya hai — bas verify karke add karein.
+              </Alert>
+            )}
             <TextField
               size="small"
-              label="Medicine Name *"
+              label="Medicine / Product Name *"
               required
               value={quickAdd?.name || ''}
               onChange={(e) => setQuickAdd((q) => ({ ...q, name: e.target.value }))}
@@ -1388,19 +1427,30 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
               size="small"
               label="Company / Brand *"
               required
-              placeholder="e.g. Cipla, Sun Pharma, Generic"
+              placeholder="e.g. Cipla, Sun Pharma, Nivea, Generic"
               value={quickAdd?.company || ''}
               onChange={(e) => setQuickAdd((q) => ({ ...q, company: e.target.value }))}
             />
-            <TextField
-              size="small"
-              select
-              label="Type"
-              value={quickAdd?.type || 'Tablet'}
-              onChange={(e) => setQuickAdd((q) => ({ ...q, type: e.target.value }))}
-            >
-              {MEDICINE_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
-            </TextField>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+              <TextField
+                size="small"
+                select
+                label="Type"
+                value={quickAdd?.type || 'Tablet'}
+                onChange={(e) => setQuickAdd((q) => ({ ...q, type: e.target.value }))}
+              >
+                {MEDICINE_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+              </TextField>
+              <TextField
+                size="small"
+                select
+                label="GST Rate (%)"
+                value={quickAdd?.gst_rate ?? 12}
+                onChange={(e) => setQuickAdd((q) => ({ ...q, gst_rate: e.target.value }))}
+              >
+                {GST_RATES.map((g) => <MenuItem key={g} value={g}>{g}%</MenuItem>)}
+              </TextField>
+            </Box>
             <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
               <TextField
                 size="small"
@@ -1420,15 +1470,22 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
                 onChange={(e) => setQuickAdd((q) => ({ ...q, sell_price: e.target.value }))}
               />
             </Box>
-            <TextField
-              size="small"
-              select
-              label="GST Rate (%)"
-              value={quickAdd?.gst_rate ?? 12}
-              onChange={(e) => setQuickAdd((q) => ({ ...q, gst_rate: e.target.value }))}
-            >
-              {GST_RATES.map((g) => <MenuItem key={g} value={g}>{g}%</MenuItem>)}
-            </TextField>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+              <TextField
+                size="small"
+                label="Composition / Salt"
+                placeholder="e.g. Paracetamol 500mg"
+                value={quickAdd?.salt || ''}
+                onChange={(e) => setQuickAdd((q) => ({ ...q, salt: e.target.value }))}
+              />
+              <TextField
+                size="small"
+                label="HSN Code"
+                placeholder="e.g. 3004 / 3304"
+                value={quickAdd?.hsn_code || ''}
+                onChange={(e) => setQuickAdd((q) => ({ ...q, hsn_code: e.target.value.replace(/[^A-Za-z0-9]/g, '') }))}
+              />
+            </Box>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setQuickAdd(null)} disabled={quickAddBusy}>Cancel</Button>

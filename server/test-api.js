@@ -362,6 +362,29 @@ async function pickStockedMedicine(token, minStock, exclude = []) {
   const sessionCount = await call('/api/auth/me', { token: owner });
   check('owner session still valid at end of run', sessionCount.status === 200);
 
+  // ---- Shared Master Catalog (Medicines & Cosmetics) ---------------------
+  const mcSearch = await call('/api/master-catalog?q=Nivea', { token: owner });
+  check('master catalog search returns cosmetic item', mcSearch.status === 200 && Array.isArray(mcSearch.data) && mcSearch.data.some((x) => x.name.includes('Nivea') && x.category === 'cosmetic' && Number(x.gst_rate) === 18));
+
+  const mcMatch = await call('/api/master-catalog/match', {
+    method: 'POST',
+    token: owner,
+    body: { items: [{ name: 'Paracetamol 500 mg' }, { name: 'Cetaphil Cleanser' }] },
+  });
+  check('master catalog matcher resolves medicine and cosmetic names', mcMatch.status === 200 && mcMatch.data?.matches?.[0]?.company === 'Cipla' && mcMatch.data?.matches?.[1]?.category === 'cosmetic');
+
+  const uniqueCustom = 'GlowSerum_' + Date.now();
+  const addCustomMed = await call('/api/medicines', {
+    method: 'POST',
+    token: owner,
+    body: { name: uniqueCustom, company: 'Lakme', type: 'Drops', buy_price: 250, sell_price: 399, gst_rate: 18, hsn_code: '3304', salt: 'Vitamin C 10%' },
+  });
+  check('adding new store product succeeds', addCustomMed.status === 200 && !!addCustomMed.data.id);
+  await new Promise((r) => setTimeout(r, 150));
+  const mcCrowd = await call('/api/master-catalog?q=' + encodeURIComponent(uniqueCustom), { token: owner });
+  check('store-added product auto-populates shared master catalog', mcCrowd.status === 200 && Array.isArray(mcCrowd.data) && mcCrowd.data.some((x) => x.name === uniqueCustom && x.hsn_code === '3304'));
+  await call(`/api/medicines/${addCustomMed.data.id}`, { method: 'DELETE', token: owner });
+
   // ---- Rate limiting -----------------------------------------------------
   let lockedOut = false;
   for (let i = 0; i < 12; i++) {
