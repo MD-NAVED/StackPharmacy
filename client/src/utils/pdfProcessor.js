@@ -40,7 +40,7 @@ export async function loadPdfDocument(fileOrBuffer) {
     });
 
     loadingTask.onPassword = () => {
-      throw new Error('Ye PDF password-protected hai — unlock karke try karo');
+      throw new Error('This PDF is password-protected — please unlock it and try again');
     };
 
     const pdf = await loadingTask.promise;
@@ -48,7 +48,7 @@ export async function loadPdfDocument(fileOrBuffer) {
   } catch (err) {
     const msg = String(err?.message || '').toLowerCase();
     if (err.name === 'PasswordException' || msg.includes('password') || msg.includes('encrypted')) {
-      throw new Error('Ye PDF password-protected hai — unlock karke try karo');
+      throw new Error('This PDF is password-protected — please unlock it and try again');
     }
     if (err.name === 'InvalidPDFException' || msg.includes('invalid pdf')) {
       throw new Error('Invalid PDF file format. Please upload a valid invoice PDF.');

@@ -281,7 +281,7 @@ export default function ImportData({ onImported }) {
             </Button>
             <Button onClick={reset}>Cancel</Button>
           </Stack>
-          {!mapping.name && <Typography variant="caption" color="error" sx={{ mt: 1, display: 'block' }}>Medicine Name ka column zaroori hai</Typography>}
+          {!mapping.name && <Typography variant="caption" color="error" sx={{ mt: 1, display: 'block' }}>Medicine Name column is required</Typography>}
         </Paper>
       )}
 

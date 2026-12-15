@@ -934,7 +934,7 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
     const existing = (await pool.query('SELECT * FROM medicines WHERE LOWER(name) = LOWER($1) AND LOWER(company) = LOWER($2) AND (store_id = $3 OR store_id IS NULL)', [nm, co, req.storeId])).rows[0];
     if (existing && existing.active === 1) {
       return res.status(409).json({
-        error: 'Ye medicine+company already exist karta hai — usi me stock add kar do ya naam verify karo',
+        error: 'This medicine and company already exist — add stock to the existing entry or verify the name',
         code: 'MEDICINE_EXISTS',
         existing_medicine_id: existing.id
       });
@@ -975,7 +975,7 @@ app.post('/api/medicines', requireAuth, requireOwner, async (req, res, next) => 
         existingId = found?.id || null;
       } catch {}
       return res.status(409).json({
-        error: 'Ye medicine+company already exist karta hai — usi me stock add kar do ya naam verify karo',
+        error: 'This medicine and company already exist — add stock to the existing entry or verify the name',
         code: 'MEDICINE_EXISTS',
         existing_medicine_id: existingId
       });
@@ -1011,7 +1011,7 @@ app.put('/api/medicines/:id', requireAuth, requireOwner, async (req, res, next) 
     )).rows[0];
     if (existing) {
       return res.status(409).json({
-        error: 'Ye medicine+company already exist karta hai — usi me stock add kar do ya naam verify karo',
+        error: 'This medicine and company already exist — add stock to the existing entry or verify the name',
         code: 'MEDICINE_EXISTS',
         existing_medicine_id: existing.id
       });
@@ -1044,7 +1044,7 @@ app.put('/api/medicines/:id', requireAuth, requireOwner, async (req, res, next) 
         existingId = found?.id || null;
       } catch {}
       return res.status(409).json({
-        error: 'Ye medicine+company already exist karta hai — usi me stock add kar do ya naam verify karo',
+        error: 'This medicine and company already exist — add stock to the existing entry or verify the name',
         code: 'MEDICINE_EXISTS',
         existing_medicine_id: existingId
       });
@@ -3158,13 +3158,13 @@ app.post('/api/founder/tenants', requireAuth, requirePlatformAdmin, async (req, 
     const cleanPhone = String(phone).replace(/[^\d]/g, '');
     const loginUrl = 'https://www.stackpharmacy.in';
     const waText = encodeURIComponent(
-      `🏥 *Namaste ${owner_name}! Welcome to StackPharmacy Software.*\n\n` +
-      `Aapka medical store *${store_name}* setup ho gaya hai!\n\n` +
+      `🏥 *Hello ${owner_name}! Welcome to StackPharmacy Software.*\n\n` +
+      `Your medical store *${store_name}* is now set up!\n\n` +
       `🔗 *Login URL:* ${loginUrl}\n` +
       `👤 *Username:* ${uname}\n` +
       `🔑 *Initial Password:* ${initialPassword}\n` +
       `📅 *Free Trial Validity:* ${trialDuration} Days (Until ${new Date(Date.now() + trialDuration * 86400000).toLocaleDateString('en-IN')})\n\n` +
-      `Login ke baad Settings se apna password badal lein. Madad ke liye isi number par WhatsApp karein. Thank you!`
+      `Please change your password from Settings after logging in. For help, message us on this WhatsApp number. Thank you!`
     );
 
     const waLink = `https://wa.me/91${cleanPhone.slice(-10)}?text=${waText}`;
@@ -3705,11 +3705,11 @@ app.post('/api/founder/tenants/:id/payment-link', requireAuth, requirePlatformAd
     const shortUrl = link.short_url;
     const waPhone = cleanPhone.length === 10 ? cleanPhone : '';
     const waText = encodeURIComponent(
-      `🏥 *Namaste ${tenant.owner_name} Ji (${tenant.store_name})*\n\n` +
-      `Aapka StackPharmacy subscription renew karein — 100% secure payment page:\n` +
+      `🏥 *Hello ${tenant.owner_name} (${tenant.store_name})*\n\n` +
+      `Renew your StackPharmacy subscription via our 100% secure payment page:\n` +
       `💳 *${plan.label}* — ₹${(plan.amount / 100).toLocaleString('en-IN')}\n\n` +
-      `👇 Yahan se pay karein (UPI / Card / NetBanking):\n${shortUrl}\n\n` +
-      `Payment hote hi aapka software turant ${plan.months} mahine ke liye activate ho jayega. Dhanyavaad!`
+      `👇 Pay here (UPI / Card / NetBanking):\n${shortUrl}\n\n` +
+      `As soon as payment completes, your software will be activated immediately for ${plan.months} month(s). Thank you!`
     );
 
     res.json({

@@ -466,17 +466,17 @@ export default function Medicines() {
           <>
             <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <InventoryIcon color="warning" />
-              Medicine Pehle Se Maujood Hai
+              Medicine Already Exists
             </DialogTitle>
             <DialogContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
                 {duplicateDialog.name} ({duplicateDialog.company})
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Ye medicine pehle se hai — existing me stock add karna hai?
+                This medicine already exists — would you like to add stock to the existing entry?
               </Typography>
               <Alert severity="info">
-                Aapko naya record banane ki zaroorat nahi hai. Existing medicine me naya batch/stock seedha add ho jayega.
+                No need to create a duplicate record. New batch stock will be added directly to the existing medicine.
               </Alert>
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -487,7 +487,7 @@ export default function Medicines() {
                 startIcon={<AddIcon />}
                 onClick={() => handleGoToStockIn(duplicateDialog)}
               >
-                Existing Me Stock Add Karein
+                Add Stock to Existing
               </Button>
             </DialogActions>
           </>

@@ -129,8 +129,8 @@ const mockMedicines = [
     encryptedError = err;
   }
   check('encrypted PDF throws error', !!encryptedError);
-  check('encrypted PDF presents friendly Hinglish message',
-    /Ye PDF password-protected hai — unlock karke try karo/i.test(encryptedError?.message || ''));
+  check('encrypted PDF presents clear English error message',
+    /password-protected.*unlock/i.test(encryptedError?.message || ''));
 
   // 6. Test parseInvoiceFile unified routing
   const fakePdfFile = { name: 'bill.pdf', type: 'application/pdf', arrayBuffer: () => elevenPdfBuffer };

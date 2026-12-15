@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, IconButton, Autocomplete, TextField, Chip, Divider, Button, Tabs, Tab, Collapse
 } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
-import AddIcon from '@mui/icons-material/Add';
+import EditIcon from '@mui/icons-material/Edit';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -19,6 +19,19 @@ const lineTotal = (l) => {
 
 const fmt = (v) => v.toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 
+/**
+ * Returns true when an unmatched scanned line has enough info (name, company, valid MRP >= buy_price)
+ * for an owner to auto-create the medicine in the catalog during Purchase Save.
+ */
+export function canAutoCreateLine(l, isOwner = true) {
+  if (!isOwner || !l || l.medicine_id) return false;
+  const name = String(l.auto_name || l.name || l.matchedName || '').trim();
+  const company = String(l.auto_company || '').trim();
+  const sell = Number(l.sell_price);
+  const buy = Number(l.buy_price) || 0;
+  return Boolean(name && company && l.sell_price !== '' && l.sell_price != null && sell > 0 && sell >= buy);
+}
+
 export default function MobileReviewList({
   lines,
   setLines,
@@ -28,8 +41,8 @@ export default function MobileReviewList({
   scanEngine,
   scannedBillTotal = 0,
   onQuickAddMedicine = null,
+  isOwner = true,
 }) {
-  const [tab, setTab] = useState('needs-fix');
   const [expandedItems, setExpandedItems] = useState({});
   const itemRefs = useRef([]);
 
@@ -39,7 +52,8 @@ export default function MobileReviewList({
       let status = 'ready';
       let errors = 0;
 
-      if (!l.medicine_id) errors++;
+      const autoReady = canAutoCreateLine(l, isOwner);
+      if (!l.medicine_id && !autoReady) errors++;
       if (!l.batch_number || !l.batch_number.trim()) errors++;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(l.expiry_date)) errors++;
       if (!(Number(l.quantity) > 0)) errors++;
@@ -54,9 +68,9 @@ export default function MobileReviewList({
         status = 'ready';
       }
 
-      return { ...l, originalIndex, status, errors };
+      return { ...l, originalIndex, status, errors, autoReady };
     });
-  }, [lines]);
+  }, [lines, isOwner]);
 
   const counts = useMemo(() => ({
     all: itemsWithStatus.length,
@@ -64,6 +78,8 @@ export default function MobileReviewList({
     verify: itemsWithStatus.filter(i => i.status === 'verify').length,
     ready: itemsWithStatus.filter(i => i.status === 'ready').length,
   }), [itemsWithStatus]);
+
+  const [tab, setTab] = useState(() => (counts['needs-fix'] > 0 ? 'needs-fix' : 'all'));
 
   // Default tab logic
   useEffect(() => {
@@ -142,6 +158,9 @@ export default function MobileReviewList({
           const isExpanded = !!expandedItems[i];
           const med = medicines.find((m) => m.id === item.medicine_id);
           const billLabel = item.name || item.matchedName || item.rawLine || '';
+          const autoName = String(item.auto_name || billLabel).trim();
+          const canAddInline = !med && isOwner && Boolean(autoName);
+          const autoReady = Boolean(item.autoReady);
           const hasExpiryIssue = Boolean(item.serverIssues && item.serverIssues.some((iss) => /expiry/i.test(iss)));
           const expiryInvalid = !/^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date);
           const hasError = status === 'needs-fix';
@@ -176,11 +195,15 @@ export default function MobileReviewList({
                 
                 <Box sx={{ flexGrow: 1, overflow: 'hidden' }}>
                   <Typography variant="body2" sx={{ fontWeight: 'bold', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {med ? med.name : (billLabel || `Item ${i + 1}`)}
+                    {med ? med.name : (autoName || `Item ${i + 1}`)}
                   </Typography>
-                  {!med && scannedNotice && billLabel && (
-                    <Typography variant="caption" sx={{ color: 'warning.dark', display: 'block', fontWeight: 600 }}>
-                      Not in catalog yet — select below or add
+                  {!med && scannedNotice && autoName && (
+                    <Typography variant="caption" sx={{ color: autoReady ? 'success.dark' : 'warning.dark', display: 'block', fontWeight: 600 }}>
+                      {autoReady
+                        ? `New item (${item.auto_company} · MRP ₹${item.sell_price}) — auto-adds to catalog on save`
+                        : (isOwner
+                            ? 'Not in catalog — select existing or enter Company & Sell Price below'
+                            : 'Not in catalog yet — select below')}
                     </Typography>
                   )}
                   <Typography variant="caption" color="text.secondary">
@@ -221,11 +244,11 @@ export default function MobileReviewList({
                     </IconButton>
                   </Box>
 
-                  {!med && billLabel && (
-                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.2, p: 1, bgcolor: '#fff8e1', borderRadius: 1, border: '1px solid #ffe082' }}>
+                  {!med && autoName && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.2, p: 1, bgcolor: autoReady ? '#edf7ed' : '#fff8e1', borderRadius: 1, border: autoReady ? '1px solid #a5d6a7' : '1px solid #ffe082' }}>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="caption" sx={{ color: '#5d4037', fontWeight: 600, display: 'block' }}>
-                          From bill: &ldquo;{billLabel}&rdquo;
+                        <Typography variant="caption" sx={{ color: autoReady ? '#1b5e20' : '#5d4037', fontWeight: 600, display: 'block' }}>
+                          {billLabel ? <>From bill: &ldquo;{billLabel}&rdquo;</> : <>New catalog item: &ldquo;{autoName}&rdquo;</>}
                         </Typography>
                         {item.catalog_match && (
                           <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', fontSize: 11 }}>
@@ -235,17 +258,22 @@ export default function MobileReviewList({
                             {item.catalog_match.gst_rate != null ? ` · ${item.catalog_match.gst_rate}% GST` : ''}
                           </Typography>
                         )}
+                        {autoReady && (
+                          <Typography variant="caption" sx={{ color: '#2e7d32', display: 'block', fontSize: 11, fontWeight: 600 }}>
+                            Will be added to your catalog automatically when you save
+                          </Typography>
+                        )}
                       </Box>
                       {onQuickAddMedicine && (
                         <Button
                           size="small"
                           variant="outlined"
                           color="primary"
-                          startIcon={<AddIcon fontSize="small" />}
+                          startIcon={<EditIcon fontSize="small" />}
                           onClick={() => onQuickAddMedicine(i, item)}
                           sx={{ py: 0.2, px: 1, fontSize: 11, textTransform: 'none', fontWeight: 700, bgcolor: '#fff' }}
                         >
-                          Add New Medicine
+                          Edit Med Details
                         </Button>
                       )}
                     </Box>
@@ -266,9 +294,13 @@ export default function MobileReviewList({
                     renderInput={(p) => (
                       <TextField
                         {...p}
-                        label="Select medicine *"
-                        error={scannedNotice && !item.medicine_id}
-                        helperText={scannedNotice && !item.medicine_id ? 'Please verify this field' : ''}
+                        label={canAddInline ? 'Match existing medicine (optional)' : 'Select medicine *'}
+                        error={scannedNotice && !item.medicine_id && !autoReady}
+                        helperText={
+                          scannedNotice && !item.medicine_id && !autoReady
+                            ? (canAddInline ? 'Select an existing medicine, or enter Company & Sell Price below to auto-add' : 'Please verify this field')
+                            : ''
+                        }
                       />
                     )}
                     sx={{ mb: 1 }}
@@ -314,6 +346,37 @@ export default function MobileReviewList({
                       error={scannedNotice && !(Number(item.buy_price) >= 0 && item.buy_price !== '')}
                       helperText={scannedNotice && !(Number(item.buy_price) >= 0 && item.buy_price !== '') ? 'Please verify' : ''}
                       inputProps={{ min: 0, step: '0.01' }} onChange={(e) => setLine(i, { buy_price: e.target.value })} />
+                    {canAddInline && (() => {
+                      const companyMissing = !String(item.auto_company || '').trim();
+                      const sellNum = Number(item.sell_price);
+                      const buyNum = Number(item.buy_price) || 0;
+                      const sellEmpty = item.sell_price === '' || item.sell_price == null;
+                      const sellTooLow = !sellEmpty && sellNum > 0 && sellNum < buyNum;
+                      const sellInvalid = sellEmpty || !(sellNum > 0) || sellTooLow;
+                      return (
+                        <>
+                          <TextField
+                            size="small"
+                            label="Company / Brand *"
+                            placeholder="e.g. Cipla, Sun Pharma"
+                            value={item.auto_company || ''}
+                            error={companyMissing}
+                            helperText={companyMissing ? 'Required to auto-add on save' : ''}
+                            onChange={(e) => setLine(i, { auto_company: e.target.value })}
+                          />
+                          <TextField
+                            size="small"
+                            label="Sell Price / MRP (₹) *"
+                            type="number"
+                            inputProps={{ min: 0.01, step: '0.01' }}
+                            value={item.sell_price ?? ''}
+                            error={sellInvalid}
+                            helperText={sellTooLow ? `Must be ≥ Buy Price (₹${buyNum})` : (sellInvalid ? 'Required to auto-add on save' : '')}
+                            onChange={(e) => setLine(i, { sell_price: e.target.value })}
+                          />
+                        </>
+                      );
+                    })()}
                   </Box>
                 </Box>
               </Collapse>

@@ -71,7 +71,7 @@ function check(label, pass, extra = '') {
   const largeResult = buildWhatsAppMessage(largeInvoice, 'MediStock Apollo Super Specialty Pharmacy Lucknow', baseUrl);
   check('large bill triggers fallback template (> 1800 chars guard)', largeResult.isFallback === true);
   check('large bill URL length is strictly <= 1800 chars', largeResult.length <= 1800, `length=${largeResult.length}`);
-  check('large bill fallback includes "Poora bill PDF mein"', largeResult.url.includes(encodeURIComponent('Poora bill PDF mein:')));
+  check('large bill fallback includes "Full invoice PDF"', largeResult.url.includes(encodeURIComponent('Full invoice PDF:')));
   check('large bill fallback includes direct PDF url', largeResult.url.includes(encodeURIComponent(`/api/public/invoice/102/pdf?t=${dummyToken}`)));
 
   // 3. Property Test: Emits <= 1800 chars for any bill size from 1 to 40 items

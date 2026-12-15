@@ -44,7 +44,7 @@ export function buildWhatsAppMessage(invoice, storeName = 'StackPharmacy', baseU
   fallbackLines.push(`📦 Items: ${items.length} item line(s) · ${items.reduce((s, i) => s + Number(i.quantity || 0), 0)} units`);
   fallbackLines.push(`*TOTAL: ₹${Number(sale?.total || 0).toFixed(2)}*`);
   fallbackLines.push('──────────────');
-  fallbackLines.push(`📄 Poora bill PDF mein:`);
+  fallbackLines.push(`📄 Full invoice PDF:`);
   fallbackLines.push(pdfUrl);
   fallbackLines.push('');
   fallbackLines.push('_Sent via StackPharmacy_');

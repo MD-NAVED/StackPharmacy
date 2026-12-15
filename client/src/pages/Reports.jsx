@@ -444,10 +444,10 @@ export default function Reports() {
             <Paper sx={{ p: { xs: 3, md: 5 }, textAlign: 'center', borderRadius: 2, bgcolor: '#fafbfb', border: '1px dashed #cfd8dc' }}>
               <ReceiptLongIcon sx={{ fontSize: 44, color: 'text.secondary', mb: 1 }} />
               <Typography variant="h6" sx={{ fontWeight: 700, fontSize: { xs: 16, md: 18 } }}>
-                Is date range me koi sales record nahi mili
+                No sales records found for this date range
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: 440, mx: 'auto' }}>
-                Chuni hui tareekh ({applied.from} se {applied.to}) ke beech koi bill, return ya stock write-off nahi hua hai. Doosri date range chunein ya naya bill banayein.
+                No bills, returns, or stock write-offs occurred from {applied.from} to {applied.to}. Choose a different date range or create a new bill.
               </Typography>
             </Paper>
           ) : (

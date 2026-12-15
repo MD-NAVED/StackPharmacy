@@ -1,4 +1,4 @@
-import MobileReviewList from '../components/MobileReviewList.jsx';
+import MobileReviewList, { canAutoCreateLine } from '../components/MobileReviewList.jsx';
 import React, { useEffect, useState, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
@@ -42,6 +42,34 @@ function guessMedicineType(name) {
   if (/\b(powder|sachet)\b/i.test(s)) return 'Powder';
   if (/\b(mask|glove|gloves|bandage|strip|syringe|gauze|kit|spray|soap|wash|shampoo)\b/i.test(s)) return 'Other';
   return 'Tablet';
+}
+
+function resolveAutoMrp(billMrp, catalogMrp, buyPrice) {
+  const buy = Number(buyPrice) || 0;
+  const billVal = Number(billMrp);
+  if (billVal > 0 && billVal >= buy) return String(billVal);
+  const catVal = Number(catalogMrp);
+  if (catVal > 0 && catVal >= buy) return String(catVal);
+  return '';
+}
+
+function buildAutoLineFields(item, cm) {
+  const cleanName = String(cm?.name || item.auto_name || item.name || item.matchedName || '').trim();
+  const autoSell = (item.sell_price !== '' && item.sell_price != null)
+    ? String(item.sell_price)
+    : resolveAutoMrp(item.mrp, cm?.mrp, item.buy_price);
+  return {
+    auto_name: cleanName,
+    auto_company: String(item.auto_company || cm?.company || '').trim(),
+    auto_type: item.auto_type || cm?.type || guessMedicineType(cleanName),
+    auto_salt: String(item.auto_salt || cm?.salt || '').trim(),
+    auto_hsn: String(item.auto_hsn || item.hsn_code || cm?.hsn_code || '').trim(),
+    auto_gst: item.auto_gst != null
+      ? Number(item.auto_gst)
+      : (item.gst_rate != null ? Number(item.gst_rate) : (cm?.gst_rate != null ? Number(cm.gst_rate) : 12)),
+    auto_barcode: String(item.auto_barcode || cm?.barcode || '').trim(),
+    sell_price: autoSell,
+  };
 }
 
 /** Mobile view: one card per purchase so nothing needs sideways scrolling. */
@@ -299,25 +327,28 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       }
 
       // Enrich unmatched digital-PDF / offline items against shared master_catalog (free local SQL lookup)
-      let mappedLines = parsed.items.map((it) => ({
-        medicine_id: it.medicine_id || null,
-        name: it.name || '',
-        matchedName: it.matchedName || '',
-        rawLine: it.rawLine || '',
-        mrp: it.mrp || '',
-        hsn_code: it.hsn_code || '',
-        gst_rate: it.gst_rate ?? null,
-        catalog_match: it.catalog_match || null,
-        batch_number: it.batch_number || defaultBatch(),
-        expiry_date: it.expiry_date || defaultExpiry(),
-        quantity: it.quantity || '',
-        buy_price: it.buy_price || '',
-        candidates: it.candidates || [],
-        lowConfidence: it.lowConfidence || false,
-        serverStatus: it.serverStatus || 'ready',
-        serverIssues: it.serverIssues || [],
-        hasServerIssues: it.hasServerIssues || false,
-      }));
+      let mappedLines = parsed.items.map((it) => {
+        const base = {
+          medicine_id: it.medicine_id || null,
+          name: it.name || '',
+          matchedName: it.matchedName || '',
+          rawLine: it.rawLine || '',
+          mrp: it.mrp || '',
+          hsn_code: it.hsn_code || '',
+          gst_rate: it.gst_rate ?? null,
+          catalog_match: it.catalog_match || null,
+          batch_number: it.batch_number || defaultBatch(),
+          expiry_date: it.expiry_date || defaultExpiry(),
+          quantity: it.quantity || '',
+          buy_price: it.buy_price || '',
+          candidates: it.candidates || [],
+          lowConfidence: it.lowConfidence || false,
+          serverStatus: it.serverStatus || 'ready',
+          serverIssues: it.serverIssues || [],
+          hasServerIssues: it.hasServerIssues || false,
+        };
+        return { ...base, ...buildAutoLineFields(base, base.catalog_match) };
+      });
 
       const missingCatalog = mappedLines.filter((l) => !l.medicine_id && !l.catalog_match && l.name);
       if (missingCatalog.length > 0) {
@@ -331,7 +362,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
             mappedLines = mappedLines.map((l) => {
               if (!l.medicine_id && !l.catalog_match && l.name) {
                 const cm = matchRes.matches[mIdx++] || null;
-                return cm ? { ...l, catalog_match: cm } : l;
+                return cm ? { ...l, catalog_match: cm, ...buildAutoLineFields(l, cm) } : l;
               }
               return l;
             });
@@ -472,7 +503,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
   const grandTotal = lines.reduce((s, l) => s + lineTotal(l), 0);
   const isLineValid = (l) => Boolean(
     l &&
-    l.medicine_id &&
+    (l.medicine_id || canAutoCreateLine(l, isOwner)) &&
     l.batch_number && l.batch_number.trim() &&
     /^\d{4}-\d{2}-\d{2}$/.test(l.expiry_date) &&
     Number(l.quantity) > 0 &&
@@ -486,22 +517,19 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
 
   const openQuickAddMedicine = (lineIndex, line) => {
     const cm = line?.catalog_match || null;
-    const cleanName = String(cm?.name || line?.name || line?.matchedName || '').trim();
+    const auto = buildAutoLineFields(line || {}, cm);
     const buyVal = Number(line?.buy_price) > 0 ? String(line.buy_price) : '';
-    const mrpVal = Number(line?.mrp) > 0
-      ? String(line.mrp)
-      : (Number(cm?.mrp) > 0 ? String(cm.mrp) : '');
     setQuickAdd({
       lineIndex,
-      name: cleanName,
-      company: cm?.company || '',
-      type: cm?.type || guessMedicineType(cleanName),
-      salt: cm?.salt || '',
-      hsn_code: cm?.hsn_code || line?.hsn_code || '',
-      barcode: cm?.barcode || '',
+      name: auto.auto_name,
+      company: auto.auto_company,
+      type: auto.auto_type,
+      salt: auto.auto_salt,
+      hsn_code: auto.auto_hsn,
+      barcode: auto.auto_barcode,
       buy_price: buyVal,
-      sell_price: mrpVal,
-      gst_rate: cm?.gst_rate != null ? cm.gst_rate : (line?.gst_rate != null ? line.gst_rate : 12),
+      sell_price: auto.sell_price,
+      gst_rate: auto.auto_gst,
       fromCatalog: Boolean(cm),
     });
   };
@@ -510,11 +538,15 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
     if (e) e.preventDefault();
     if (!quickAdd) return;
     if (!quickAdd.name.trim() || !quickAdd.company.trim()) {
-      setSnack({ severity: 'error', message: 'Medicine name aur company zaroori hain' });
+      setSnack({ severity: 'error', message: 'Medicine name and company are required' });
       return;
     }
     if (!(Number(quickAdd.sell_price) > 0)) {
-      setSnack({ severity: 'error', message: 'Sell price (MRP) 0 se zyada honi chahiye' });
+      setSnack({ severity: 'error', message: 'Sell price (MRP) must be greater than 0' });
+      return;
+    }
+    if (Number(quickAdd.sell_price) < (Number(quickAdd.buy_price) || 0)) {
+      setSnack({ severity: 'error', message: 'Sell price (MRP) cannot be less than buy price' });
       return;
     }
     setQuickAddBusy(true);
@@ -554,7 +586,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
         candidates: [],
         lowConfidence: false,
       });
-      setSnack({ severity: 'success', message: `"${payload.name}" catalog me add ho gaya aur select ho gaya` });
+      setSnack({ severity: 'success', message: `"${payload.name}" added to catalog and selected` });
       setQuickAdd(null);
     } catch (err) {
       setSnack({ severity: 'error', message: err.message || 'Failed to add medicine' });
@@ -565,13 +597,60 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
 
   const save = async () => {
     setBusy(true);
+    let workingLines = [...lines];
+    let resolvedAny = false;
     try {
+      const toCreateIndexes = workingLines
+        .map((l, idx) => (!l.medicine_id && canAutoCreateLine(l, isOwner) ? idx : -1))
+        .filter((idx) => idx >= 0);
+
+      let autoCreatedCount = 0;
+      if (toCreateIndexes.length > 0) {
+        const resolvedByKey = new Map();
+        for (const idx of toCreateIndexes) {
+          const l = workingLines[idx];
+          const auto = buildAutoLineFields(l, l.catalog_match || null);
+          const dedupeKey = `${auto.auto_name.toLowerCase()}||${auto.auto_company.toLowerCase()}`;
+          let medId = resolvedByKey.get(dedupeKey);
+          if (!medId) {
+            const payload = {
+              name: auto.auto_name,
+              company: auto.auto_company,
+              type: auto.auto_type || 'Tablet',
+              salt: auto.auto_salt,
+              hsn_code: auto.auto_hsn,
+              barcode: auto.auto_barcode,
+              buy_price: Number(l.buy_price) || 0,
+              sell_price: Number(l.sell_price),
+              gst_rate: Number(auto.auto_gst) || 0,
+            };
+            try {
+              const created = await api('/api/medicines', { method: 'POST', body: payload });
+              medId = created.id;
+              autoCreatedCount++;
+            } catch (err) {
+              if (err?.status === 409 && err?.existing_medicine_id) {
+                medId = err.existing_medicine_id;
+              } else {
+                throw err;
+              }
+            }
+            resolvedByKey.set(dedupeKey, medId);
+          }
+          workingLines[idx] = { ...l, medicine_id: medId, candidates: [], lowConfidence: false };
+          resolvedAny = true;
+        }
+        setLines(workingLines);
+        const updatedMeds = await api('/api/medicines').catch(() => null);
+        if (Array.isArray(updatedMeds)) setMedicines(updatedMeds);
+      }
+
       const r = await api('/api/purchases', {
         method: 'POST',
         body: {
           supplier_name: head.supplier_name,
           invoice_number: head.invoice_number,
-          items: lines.map((l) => ({
+          items: workingLines.map((l) => ({
             ...l,
             batch_number: l.batch_number?.trim() || defaultBatch(),
             expiry_date: /^\d{4}-\d{2}-\d{2}$/.test(l.expiry_date) ? l.expiry_date : defaultExpiry(),
@@ -580,10 +659,17 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           })),
         },
       });
-      setSnack({ severity: 'success', message: `Purchase saved — stock automatically increased (total ${fmt(r.total)})` });
+      const addedSuffix = autoCreatedCount > 0
+        ? ` & ${autoCreatedCount} new item${autoCreatedCount === 1 ? '' : 's'} added to catalog`
+        : '';
+      setSnack({ severity: 'success', message: `Purchase saved — stock automatically increased${addedSuffix} (total ${fmt(r.total)})` });
       setOpen(false);
       load();
     } catch (e) {
+      if (resolvedAny) {
+        setLines(workingLines);
+        api('/api/medicines').then((m) => Array.isArray(m) && setMedicines(m)).catch(() => {});
+      }
       if (e.status === 409 && (e.code === 'INVOICE_EXISTS' || e.message?.includes('already exists'))) {
         setDupeDialog({
           message: e.message,
@@ -1009,6 +1095,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
                scanEngine={scanEngine}
                scannedBillTotal={scannedBillTotal}
                onQuickAddMedicine={isOwner ? openQuickAddMedicine : null}
+               isOwner={isOwner}
             />
           ) : (
             <TableContainer>
@@ -1297,7 +1384,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           <Box component="ul" sx={{ pl: 2, m: 0, fontSize: 13, color: 'text.secondary', display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             <li><b>Machine-printed invoices only:</b> Handwritten bills or doctor slips are not currently supported.</li>
             <li><b>Camera, Gallery & PDF:</b> Upload camera captures, gallery photos, or multi-page distributor PDF bills (up to 10 pages).</li>
-            <li><b>Photo Orientation:</b> Photo seedhi/upright ho toh scan best kaam karega (agar ulti ya ghumai hui ho toh rotate karke upload karein).</li>
+            <li><b>Photo Orientation:</b> Keep the photo upright for best accuracy (rotate sideways or upside-down images before uploading).</li>
             <li><b>PDF Support:</b> Password-protected / encrypted PDFs are unsupported — please unlock before uploading.</li>
             <li><b>Review before saving:</b> Always verify highlighted fields (red outline) and select candidate suggestions.</li>
           </Box>
@@ -1424,19 +1511,19 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
           <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.8, pt: '10px !important' }}>
             {quickAdd?.fromCatalog && (
               <Alert severity="info" sx={{ py: 0.3, fontSize: 12 }}>
-                Master catalog se company, salt, HSN aur GST pre-fill ho gaya hai — bas verify karke add karein.
+                Company, salt, HSN code, and GST rate have been pre-filled from the master catalog — verify and add.
               </Alert>
             )}
             <TextField
               size="small"
-              label="Medicine / Product Name *"
+              label="Medicine / Product Name"
               required
               value={quickAdd?.name || ''}
               onChange={(e) => setQuickAdd((q) => ({ ...q, name: e.target.value }))}
             />
             <TextField
               size="small"
-              label="Company / Brand *"
+              label="Company / Brand"
               required
               placeholder="e.g. Cipla, Sun Pharma, Nivea, Generic"
               value={quickAdd?.company || ''}
@@ -1473,7 +1560,7 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
               />
               <TextField
                 size="small"
-                label="Sell Price / MRP (₹) *"
+                label="Sell Price / MRP (₹)"
                 type="number"
                 required
                 inputProps={{ min: 0.01, step: '0.01' }}
