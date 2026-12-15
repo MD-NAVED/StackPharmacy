@@ -30,8 +30,8 @@ if (useSsl) {
   sslOptions = { rejectUnauthorized: verify, ...(ca ? { ca } : {}) };
 }
 
-// Keep pool=1 on serverless functions (Vercel), scale up to 10 on persistent servers (AWS/EC2/App Runner).
-const defaultPoolMax = process.env.VERCEL ? 1 : 10;
+// Allow up to 3 concurrent queries per serverless instance so auth/cache/catalog checks don't serialize behind 1 socket.
+const defaultPoolMax = process.env.VERCEL ? 3 : 10;
 
 const pool = new Pool({
   connectionString,

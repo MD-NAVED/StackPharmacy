@@ -284,9 +284,14 @@ async function callNvidiaChatVision(apiKey, base64Data, prompt, timeoutMs = 8000
       }),
       signal: controller.signal
     });
+    const bodyText = await res.text();
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
-    return res;
+    return {
+      ok: res.ok,
+      status: res.status,
+      json: async () => JSON.parse(bodyText),
+    };
   } catch (err) {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
@@ -452,11 +457,12 @@ function normalizeDirectJsonInvoice(parsedData, { engine, provider, model, start
 /**
  * Parses either direct JSON output or Nemotron-structured/markdown OCR text output.
  */
-function interpretNvidiaOutput(rawContent, {
+async function interpretNvidiaOutput(rawContent, {
   engine,
   model,
   startTime,
   medicinesList,
+  getMedicinesList,
   parseInvoiceTextFn,
   validateParsedItems,
   logScanDebug
@@ -515,7 +521,10 @@ function interpretNvidiaOutput(rawContent, {
 
   const textExtracted = extractTextFromNemotronParse(rawContent);
   if (textExtracted && parseInvoiceTextFn) {
-    const m1Parsed = parseInvoiceTextFn(textExtracted, medicinesList);
+    const meds = (Array.isArray(medicinesList) && medicinesList.length > 0)
+      ? medicinesList
+      : (getMedicinesList ? await getMedicinesList() : []);
+    const m1Parsed = parseInvoiceTextFn(textExtracted, meds);
     const normalizedItems = (m1Parsed.items || []).map(it => ({
       name: it.name || it.matchedName || '',
       medicine_name: it.name || it.matchedName || '',
@@ -633,6 +642,7 @@ async function executeGeminiVision({
           signal: controller.signal
         }
       );
+      const rawBody = await res.text();
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
 
@@ -645,7 +655,7 @@ async function executeGeminiVision({
         continue;
       }
 
-      const data = await res.json();
+      const data = JSON.parse(rawBody);
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const parsedJson = parseJsonLoose(rawText);
       const normalized = normalizeDirectJsonInvoice(parsedJson, {
@@ -704,15 +714,20 @@ async function executeNvidiaTier({
   const rawKey = process.env.NVIDIA_API_KEY || DEFAULT_NVIDIA_API_KEY;
   const nvidiaApiKey = (rawKey ? rawKey.trim().replace(/^['"]|['"]$/g, '') : '') || DEFAULT_NVIDIA_API_KEY;
 
-  let medicinesList = [];
-  if (pool && storeId) {
-    try {
-      const mRes = await pool.query('SELECT id, name, company, buy_price FROM medicines WHERE store_id = $1 LIMIT 500', [storeId]);
-      medicinesList = mRes.rows || [];
-    } catch (e) {
-      logScanDebug('NVIDIA_TIER', { error: 'Failed to fetch medicines catalog for M1', details: e.message });
+  let cachedMedsList = null;
+  const getMedicinesList = async () => {
+    if (cachedMedsList !== null) return cachedMedsList;
+    cachedMedsList = [];
+    if (pool && storeId) {
+      try {
+        const mRes = await pool.query('SELECT id, name, company, buy_price FROM medicines WHERE store_id = $1 LIMIT 500', [storeId]);
+        cachedMedsList = mRes.rows || [];
+      } catch (e) {
+        logScanDebug('NVIDIA_TIER', { error: 'Failed to fetch medicines catalog for fallback parse', details: e.message });
+      }
     }
-  }
+    return cachedMedsList;
+  };
 
   if (!parseInvoiceTextFn) {
     parseInvoiceTextFn = defaultParseInvoiceText;
@@ -767,11 +782,12 @@ async function executeNvidiaTier({
       const msg = choice?.message;
       const rawContent = msg?.content || msg?.tool_calls?.[0]?.function?.arguments || '';
 
-      return interpretNvidiaOutput(rawContent, {
+      return await interpretNvidiaOutput(rawContent, {
         engine: 'nvidia:qwen4-35b-a3b',
         model: MODEL_M1_PARSE,
         startTime,
-        medicinesList,
+        medicinesList: [],
+        getMedicinesList,
         parseInvoiceTextFn,
         validateParsedItems,
         logScanDebug
@@ -795,52 +811,60 @@ async function executeNvidiaTier({
   );
   const m1Abort = new AbortController();
   const geminiAbort = new AbortController();
+  const hardFuseTimer = setTimeout(() => {
+    try { m1Abort.abort(); } catch {}
+    try { geminiAbort.abort(); } catch {}
+  }, maxTotalBudgetMs + 1000);
   const m1Timeout = Math.min(7500, Math.max(2500, maxTotalBudgetMs - 1000));
   const m1Promise = runM1(m1Timeout, m1Abort.signal);
 
   let m1OrHedgeResult = null;
-  if (hasLiveGemini) {
-    const hedgeTimer = new Promise((resolve) => setTimeout(() => resolve('__HEDGE_TIMEOUT__'), 4200));
-    const earlyRace = await Promise.race([m1Promise, hedgeTimer]);
+  try {
+    if (hasLiveGemini) {
+      const hedgeTimer = new Promise((resolve) => setTimeout(() => resolve('__HEDGE_TIMEOUT__'), 4200));
+      const earlyRace = await Promise.race([m1Promise, hedgeTimer]);
 
-    if (earlyRace && earlyRace !== '__HEDGE_TIMEOUT__' && earlyRace.items && earlyRace.items.length >= 1) {
-      return earlyRace;
+      if (earlyRace && earlyRace !== '__HEDGE_TIMEOUT__' && earlyRace.items && earlyRace.items.length >= 1) {
+        return earlyRace;
+      }
+
+      const geminiBudget = Math.max(3000, maxTotalBudgetMs - (Date.now() - startTime));
+      const geminiPromise = executeGeminiVision({
+        base64Data,
+        mimeType,
+        prompt,
+        startTime,
+        budgetMs: geminiBudget,
+        signal: geminiAbort.signal,
+        logScanDebug,
+        validateParsedItems
+      });
+
+      const winner = await new Promise((resolve) => {
+        let pending = 2;
+        let fallbackUnreadable = null;
+        const handleCandidate = (res, otherAbort) => {
+          if (res && res.items && res.items.length >= 1) {
+            otherAbort.abort();
+            return resolve(res);
+          }
+          if (res && res.error === 'unreadable_bill') {
+            fallbackUnreadable = res;
+          }
+          pending -= 1;
+          if (pending === 0) resolve(fallbackUnreadable);
+        };
+
+        m1Promise.then((r) => handleCandidate(r, geminiAbort)).catch(() => { pending -= 1; if (pending === 0) resolve(fallbackUnreadable); });
+        geminiPromise.then((r) => handleCandidate(r, m1Abort)).catch(() => { pending -= 1; if (pending === 0) resolve(fallbackUnreadable); });
+      });
+
+      m1OrHedgeResult = winner;
+    } else {
+      m1OrHedgeResult = await m1Promise;
     }
-
-    const geminiBudget = Math.max(3000, maxTotalBudgetMs - (Date.now() - startTime));
-    const geminiPromise = executeGeminiVision({
-      base64Data,
-      mimeType,
-      prompt,
-      startTime,
-      budgetMs: geminiBudget,
-      signal: geminiAbort.signal,
-      logScanDebug,
-      validateParsedItems
-    });
-
-    const winner = await new Promise((resolve) => {
-      let pending = 2;
-      let fallbackUnreadable = null;
-      const handleCandidate = (res, otherAbort) => {
-        if (res && res.items && res.items.length >= 1) {
-          otherAbort.abort();
-          return resolve(res);
-        }
-        if (res && res.error === 'unreadable_bill') {
-          fallbackUnreadable = res;
-        }
-        pending -= 1;
-        if (pending === 0) resolve(fallbackUnreadable);
-      };
-
-      m1Promise.then((r) => handleCandidate(r, geminiAbort)).catch(() => { pending -= 1; if (pending === 0) resolve(fallbackUnreadable); });
-      geminiPromise.then((r) => handleCandidate(r, m1Abort)).catch(() => { pending -= 1; if (pending === 0) resolve(fallbackUnreadable); });
-    });
-
-    m1OrHedgeResult = winner;
-  } else {
-    m1OrHedgeResult = await m1Promise;
+  } finally {
+    clearTimeout(hardFuseTimer);
   }
 
   if (m1OrHedgeResult && m1OrHedgeResult.items && m1OrHedgeResult.items.length >= 1) {

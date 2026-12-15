@@ -178,7 +178,19 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
     setScanStatus('Scanning bill…');
     setScanProgressMeta({ page: 0, totalPages: 0, stage: 'init', thumbnails: [] });
 
-    // FIX B: Client-side 45s timeout (must exceed server worst case ~20s + margin) + progressive status text
+    // Pre-fetch store catalog if empty BEFORE starting the scan timeout timer
+    // so slow cold catalog loading doesn't eat into the bill-scan deadline.
+    let medList = medicines;
+    if (!medList.length) {
+      try {
+        medList = await api('/api/medicines', { timeoutMs: 12000 });
+        if (Array.isArray(medList)) setMedicines(medList);
+      } catch {
+        medList = [];
+      }
+    }
+
+    // FIX B: Client-side 45s scan timeout + progressive status text
     const scanStartTime = Date.now();
     const elapsedInterval = setInterval(() => {
       const elapsed = Math.floor((Date.now() - scanStartTime) / 1000);
@@ -188,9 +200,11 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
       }
     }, 1000);
 
-    // FIX B: AbortController for 45s client timeout
+    // FIX B: AbortController for 45s client timeout with explicit reason
     const abortController = new AbortController();
-    const clientTimeout = setTimeout(() => abortController.abort(), 45000);
+    const clientTimeout = setTimeout(() => {
+      abortController.abort(new Error('Scan timed out — please try again or use manual entry.'));
+    }, 45000);
 
     let abortListener = null;
     const abortPromise = new Promise((_, reject) => {
@@ -202,12 +216,6 @@ export default function Purchases({ initialLines, initialOpen, initialScannedNot
     });
 
     try {
-      let medList = medicines;
-      if (!medList.length) {
-        medList = await api('/api/medicines');
-        setMedicines(medList);
-      }
-
       const parsed = await Promise.race([
         parseInvoiceFile(file, medList, (status, pct, meta) => {
           setScanStatus(status);

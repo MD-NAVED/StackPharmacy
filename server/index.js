@@ -284,10 +284,17 @@ async function createSession(userId) {
 // migrates pre-existing single-tenant data into one default store. Runs once
 // at boot; requireAuth awaits it so no request ever sees a half-migrated DB.
 // ---------------------------------------------------------------------------
+const SCHEMA_VERSION = '2026-12-15-v2';
 let schemaReadyPromise = null;
 function ensureSchema() {
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {
+      try {
+        const ver = await pool.query("SELECT value FROM app_meta WHERE key = 'schema_version'");
+        if (ver.rows[0]?.value === SCHEMA_VERSION) {
+          return;
+        }
+      } catch { /* app_meta does not exist yet on fresh/first DB run */ }
       await pool.query(`
         CREATE TABLE IF NOT EXISTS tenants (
           id SERIAL PRIMARY KEY,
@@ -480,6 +487,17 @@ function ensureSchema() {
         )
       `);
       await pool.query('CREATE INDEX IF NOT EXISTS idx_scan_cache_created ON invoice_scan_cache(created_at)');
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS app_meta (
+          key        VARCHAR(64) PRIMARY KEY,
+          value      TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await pool.query(
+        "INSERT INTO app_meta (key, value) VALUES ('schema_version', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP",
+        [SCHEMA_VERSION]
+      );
     })().catch((e) => { schemaReadyPromise = null; throw e; });
   }
   return schemaReadyPromise;
@@ -494,14 +512,16 @@ function requireAuth(req, res, next) {
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
     if (!token) return res.status(401).json({ error: 'Not logged in', code: 'session_invalid' });
     return pool.query(
-      "SELECT s.token, u.id, u.username, u.name, u.role, u.active, u.store_id, u.platform_admin, t.status AS tenant_status, t.plan AS tenant_plan, t.tier AS tenant_tier, t.trial_ends_at, t.subscription_ends_at FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN tenants t ON t.id = u.store_id WHERE s.token = $1 AND s.expires_at > now()",
+      "SELECT s.token, s.last_seen, u.id, u.username, u.name, u.role, u.active, u.store_id, u.platform_admin, t.status AS tenant_status, t.plan AS tenant_plan, t.tier AS tenant_tier, t.trial_ends_at, t.subscription_ends_at FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN tenants t ON t.id = u.store_id WHERE s.token = $1 AND s.expires_at > now()",
       [token]
     ).then(({ rows }) => {
       const row = rows[0];
       if (!row || !row.active) {
         return res.status(401).json({ error: 'Session expired — please log in again', code: 'session_invalid' });
       }
-      pool.query('UPDATE sessions SET last_seen = now() WHERE token = $1', [token]).catch(() => {});
+      if (!row.last_seen || (Date.now() - new Date(row.last_seen).getTime() > 900_000)) {
+        pool.query('UPDATE sessions SET last_seen = now() WHERE token = $1', [token]).catch(() => {});
+      }
       req.user = { id: row.id, username: row.username, name: row.name, role: row.role,
                    storeId: row.store_id, platformAdmin: row.platform_admin === 1,
                    tenantStatus: row.tenant_status, tenantPlan: row.tenant_plan,
@@ -1401,7 +1421,7 @@ const scanInvoiceHandler = async (req, res, next) => {
         storeId: req.storeId,
         pool,
         startTime,
-        maxTotalBudgetMs: process.env.VERCEL ? 9000 : 24000,
+        maxTotalBudgetMs: process.env.VERCEL ? 12000 : 24000,
         logScanDebug,
         validateParsedItems
       });
